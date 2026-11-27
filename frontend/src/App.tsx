@@ -369,6 +369,14 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
 }
 
+function formatDateTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Recently";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
+  }).format(date);
+}
+
 type DemoUser = CurrentUser;
 
 const DEMO_ITEMS_KEY = "findit_demo_items";
@@ -1150,7 +1158,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                       <span className="visual-corner">{item.category}</span>
                     </div>
                     <div className="item-content">
-                      <div className="item-meta"><span><Clock3 size={13} /> {formatDate(item.occurred_at ?? item.created_at)}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
+                      <div className="item-meta"><span><Clock3 size={13} /> {formatDateTime(item.occurred_at ?? item.created_at)}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
                       <h3>{item.title}</h3>
                       <p className="item-location"><MapPin size={14} /> {item.location}</p>
                       {item.description && <p className="item-description">{item.description}</p>}
