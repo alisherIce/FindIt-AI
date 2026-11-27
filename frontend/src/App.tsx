@@ -1457,7 +1457,17 @@ decoding="async"/>
                 <label className="field-label">Category<select value={form.category} onChange={(event) => updateForm("category", event.target.value)}><option>Electronics</option><option>Accessories</option><option>Documents</option><option>Books</option><option>Clothing</option><option>Personal item</option><option>Other</option></select><ChevronDown className="select-chevron" size={15} /></label>
                 <label className="field-label">Campus<input required minLength={2} maxLength={120} value={form.campus} onChange={(event) => updateForm("campus", event.target.value)} /></label>
               </div>
-              <label className="field-label">{reportType === "lost" ? "When did you lose it?" : "When did you find it?"}<input type="datetime-local" required max={toLocalDateTimeInput()} value={form.occurred_at} onChange={(event) => updateForm("occurred_at", event.target.value)} /></label>
+              <label className="field-label event-date-field">
+                <span>{reportType === "lost" ? "Date you lost this item" : "Date you found this item"}</span>
+                <input
+                  type="date"
+                  required
+                  max={toLocalDateTimeInput().slice(0, 10)}
+                  value={form.occurred_at.slice(0, 10)}
+                  onChange={(event) => updateForm("occurred_at", event.target.value ? `${event.target.value}T${form.occurred_at.slice(11, 16) || "12:00"}` : form.occurred_at)}
+                  aria-label={reportType === "lost" ? "Date you lost this item" : "Date you found this item"}
+                />
+              </label>
               <div className="field-label"><span>Where was it {reportType === "lost" ? "last seen" : "found"}? <span className="required-label">Choose on map</span></span><GoogleMapPicker country={country} value={selectedLocation} onChange={setSelectedLocation} /></div>
               <label className="field-label">Additional details <span className="optional-label">Optional</span><textarea maxLength={1000} rows={3} value={form.description} onChange={(event) => updateForm("description", event.target.value)} placeholder="Color, brand, or other helpful details..." /></label>
               <label className="field-label">Item photo <span className="required-label">Required</span>
