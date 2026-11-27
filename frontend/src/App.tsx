@@ -70,6 +70,7 @@ type Item = {
   image_url?: string;
   status: string;
   owner_id: string | null;
+  occurred_at?: string;
   created_at: string;
 };
 
@@ -96,6 +97,7 @@ function fromBackendItem(row: import("./lib/supabase").BackendItem): Item {
     image_url: publicItemPhotoUrl(row.image_path),
     status: row.status,
     owner_id: row.owner_id,
+    occurred_at: row.occurred_at,
     created_at: row.created_at
   };
 }
@@ -356,6 +358,11 @@ async function compressImage(file: File): Promise<string> {
   });
 }
 
+function toLocalDateTimeInput(date = new Date()) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
 function formatDate(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Recently";
@@ -403,7 +410,7 @@ export default function App() {
   const [contactItem, setContactItem] = useState<Item | null>(null);
   const [contactMessage, setContactMessage] = useState("");
   const [contactBusy, setContactBusy] = useState(false);
-  const [form, setForm] = useState({ title: "", category: "Electronics", campus: "Gachon University", location: "", description: "" });
+  const [form, setForm] = useState({ title: "", category: "Electronics", campus: "Gachon University", location: "", description: "", occurred_at: toLocalDateTimeInput() });
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [pendingReportType, setPendingReportType] = useState<ItemType | null>(null);
@@ -589,7 +596,7 @@ const filteredItems = useMemo(() => {
       country === "All countries" ||
       (item.country ?? "South Korea") === country;
 
-    const itemTime = Date.parse(item.created_at);
+    const itemTime = Date.parse(item.occurred_at ?? item.created_at);
     const itemDate = Number.isFinite(itemTime) ? new Date(itemTime) : null;
     const dateMatches =
       (!pickedRange.from || (!!itemDate && itemDate >= new Date(pickedRange.from.getFullYear(), pickedRange.from.getMonth(), pickedRange.from.getDate()))) &&
@@ -784,7 +791,8 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
         longitude: selectedLocation.longitude,
         description: form.description.trim(),
         image_path: uploadedPath,
-        owner_id: currentUser.id
+        owner_id: currentUser.id,
+        occurred_at: new Date(form.occurred_at).toISOString()
       }, backendSession.access_token);
       setItems((current) => [fromBackendItem(saved), ...current]);
       setNotice("Your report is now published to the shared FindIt AI community.");
@@ -804,6 +812,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
         image_url: compressedImage,
         status: "active",
         owner_id: currentUser.id,
+        occurred_at: new Date(form.occurred_at).toISOString(),
         created_at: new Date().toISOString()
       };
       const nextItems = [nextItem, ...items];
@@ -815,7 +824,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     setShowReport(false);
     setSelectedFile(null);
     setSelectedLocation(null);
-    setForm({ title: "", category: "Electronics", campus: "Gachon University", location: "", description: "" });
+    setForm({ title: "", category: "Electronics", campus: "Gachon University", location: "", description: "", occurred_at: toLocalDateTimeInput() });
     void loadItems();
   } catch (err) {
     if (uploadedPath && backendSession) {
@@ -1141,7 +1150,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                       <span className="visual-corner">{item.category}</span>
                     </div>
                     <div className="item-content">
-                      <div className="item-meta"><span><Clock3 size={13} /> {formatDate(item.created_at)}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
+                      <div className="item-meta"><span><Clock3 size={13} /> {formatDate(item.occurred_at ?? item.created_at)}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
                       <h3>{item.title}</h3>
                       <p className="item-location"><MapPin size={14} /> {item.location}</p>
                       {item.description && <p className="item-description">{item.description}</p>}
@@ -1440,6 +1449,7 @@ decoding="async"/>
                 <label className="field-label">Category<select value={form.category} onChange={(event) => updateForm("category", event.target.value)}><option>Electronics</option><option>Accessories</option><option>Documents</option><option>Books</option><option>Clothing</option><option>Personal item</option><option>Other</option></select><ChevronDown className="select-chevron" size={15} /></label>
                 <label className="field-label">Campus<input required minLength={2} maxLength={120} value={form.campus} onChange={(event) => updateForm("campus", event.target.value)} /></label>
               </div>
+              <label className="field-label">{reportType === "lost" ? "When did you lose it?" : "When did you find it?"}<input type="datetime-local" required max={toLocalDateTimeInput()} value={form.occurred_at} onChange={(event) => updateForm("occurred_at", event.target.value)} /></label>
               <div className="field-label"><span>Where was it {reportType === "lost" ? "last seen" : "found"}? <span className="required-label">Choose on map</span></span><GoogleMapPicker country={country} value={selectedLocation} onChange={setSelectedLocation} /></div>
               <label className="field-label">Additional details <span className="optional-label">Optional</span><textarea maxLength={1000} rows={3} value={form.description} onChange={(event) => updateForm("description", event.target.value)} placeholder="Color, brand, or other helpful details..." /></label>
               <label className="field-label">Item photo <span className="required-label">Required</span>
