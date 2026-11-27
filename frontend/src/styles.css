@@ -961,3 +961,68 @@ button:focus-visible, a:focus-visible, select:focus-visible {
 .map-selection-caption{display:flex;align-items:flex-start;gap:8px;color:#536475;font-size:12px;line-height:1.5}
 .map-selection-caption svg{flex:0 0 auto;color:#df6654;margin-top:1px}
 @media(max-width:600px){.map-search-row{flex-direction:column}.map-current-location{min-height:42px}.google-map-canvas{height:280px}}
+
+
+/* FindIt AI — compact, accessible date-range calendar */
+.results-date { min-width:0; overflow:visible !important; position:relative; }
+.findit-date-picker { position:relative; width:100%; min-width:0; font-family:'Manrope',sans-serif; }
+.findit-date-trigger {
+  display:flex; align-items:center; gap:10px; width:100%; min-width:0; height:44px;
+  padding:0 13px; border:1px solid #e1e7ed; border-radius:12px;
+  background:#fff; color:#71808d; font:500 12px 'Manrope',sans-serif;
+  text-align:left; box-shadow:0 1px 2px #142b3c08; transition:border-color .18s,box-shadow .18s,background .18s;
+}
+.findit-date-trigger:hover { border-color:#bdcbd7; background:#fbfcfd; }
+.findit-date-trigger:focus-visible { outline:0; border-color:#2878bd; box-shadow:0 0 0 3px #2878bd20; }
+.findit-date-trigger > svg:first-child { flex:none; color:#7c8b99; }
+.findit-date-trigger > span:nth-child(2) { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.findit-date-trigger.has-value { color:#243747; }
+.findit-date-chevron { flex:none; color:#8794a0; }
+.findit-date-clear { display:grid; place-items:center; flex:none; width:22px; height:22px; border-radius:50%; color:#7a8792; }
+.findit-date-clear:hover { background:#edf1f4; color:#263b4c; }
+.findit-calendar-popover {
+  position:absolute; z-index:150; top:calc(100% + 9px); right:0; width:302px;
+  padding:15px; border:1px solid #e2e8ee; border-radius:17px; background:#fff;
+  box-shadow:0 18px 48px #172b3d20; color:#253746;
+  animation:findit-calendar-in .15s ease-out;
+}
+@keyframes findit-calendar-in { from { opacity:0; transform:translateY(-4px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
+.findit-calendar-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:13px; }
+.findit-calendar-header strong { color:#263a4b; font:700 13px 'Manrope',sans-serif; }
+.findit-calendar-header button {
+  display:grid; place-items:center; width:30px; height:30px; padding:0;
+  border:0; border-radius:50%; background:transparent; color:#667786;
+}
+.findit-calendar-header button:hover { background:#f0f4f7; color:#1f3446; }
+.findit-calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; }
+.findit-calendar-weekdays { margin-bottom:5px; }
+.findit-calendar-weekdays span { display:grid; place-items:center; height:29px; color:#9aa5ae; font:700 10px 'Manrope',sans-serif; }
+.findit-calendar-day {
+  position:relative; display:grid; place-items:center; width:100%; aspect-ratio:1;
+  padding:0; border:0; border-radius:50%; background:transparent; color:#405363;
+  font:500 11px 'Manrope',sans-serif; transition:background .14s,color .14s;
+}
+.findit-calendar-day:hover { background:#edf2f6; color:#172e42; }
+.findit-calendar-day.outside { color:#c0c8cf; }
+.findit-calendar-day.today:not(.range-start):not(.range-end) { box-shadow:inset 0 0 0 1px #cbd6df; }
+.findit-calendar-day.in-range { border-radius:0; background:#eaf1f7; color:#263e52; }
+.findit-calendar-day.range-start,.findit-calendar-day.range-end {
+  z-index:1; border-radius:50%; background:#172f45; color:#fff; font-weight:700;
+}
+.findit-calendar-day.range-start:not(.range-end) { box-shadow:8px 0 0 #eaf1f7; }
+.findit-calendar-day.range-end:not(.range-start) { box-shadow:-8px 0 0 #eaf1f7; }
+.findit-calendar-footer {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  margin-top:13px; padding-top:11px; border-top:1px solid #edf1f4;
+  color:#8996a1; font:500 10px 'Manrope',sans-serif;
+}
+.findit-calendar-footer button { padding:5px 9px; border:0; border-radius:7px; background:#f2f5f7; color:#43596b; font:700 10px 'Manrope',sans-serif; }
+.findit-calendar-footer button:hover { background:#e8eef3; }
+@media(max-width:760px) {
+  .results-date { grid-column:span 2; }
+  .findit-calendar-popover { left:0; right:auto; width:min(302px,calc(100vw - 38px)); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .findit-calendar-popover { animation:none; }
+  .findit-date-trigger,.findit-calendar-day { transition:none; }
+}
