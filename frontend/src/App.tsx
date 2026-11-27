@@ -652,6 +652,7 @@ const foundCount = activeItems.filter(
       campus: "Gachon University",
       location: "",
       description: "",
+      occurred_at: toLocalDateTimeInput(),
     });
     setSelectedFile(null);
     setSelectedLocation(null);
