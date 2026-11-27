@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import GoogleMapPicker from "./components/GoogleMapPicker";
+import DateRangePicker, { type DateRangeValue } from "./components/DateRangePicker";
 import {
   BackendSession,
   createBackendItem,
@@ -423,7 +424,7 @@ export default function App() {
   const [authCountry, setAuthCountry] = useState("South Korea");
   useEffect(() => { localStorage.setItem("findit_profile_country", country); }, [country]);
   const [showResultsFilters, setShowResultsFilters] = useState(false);
-  const [pickedDate, setPickedDate] = useState("");
+  const [pickedRange, setPickedRange] = useState<DateRangeValue>({});
   const [heroImageIndex, setHeroImageIndex] = useState(0);
   const [networkCategory, setNetworkCategory] = useState("All");
   const [activeHotspot, setActiveHotspot] = useState("Seoul");
@@ -589,19 +590,10 @@ const filteredItems = useMemo(() => {
       (item.country ?? "South Korea") === country;
 
     const itemTime = Date.parse(item.created_at);
-
+    const itemDate = Number.isFinite(itemTime) ? new Date(itemTime) : null;
     const dateMatches =
-      !pickedDate ||
-      (
-        Number.isFinite(itemTime) &&
-        (() => {
-          const localDate = new Date(itemTime);
-          const year = localDate.getFullYear();
-          const month = String(localDate.getMonth() + 1).padStart(2, "0");
-          const day = String(localDate.getDate()).padStart(2, "0");
-          return `${year}-${month}-${day}` === pickedDate;
-        })()
-      );
+      (!pickedRange.from || (!!itemDate && itemDate >= new Date(pickedRange.from.getFullYear(), pickedRange.from.getMonth(), pickedRange.from.getDate()))) &&
+      (!pickedRange.to || (!!itemDate && itemDate < new Date(pickedRange.to.getFullYear(), pickedRange.to.getMonth(), pickedRange.to.getDate() + 1)));
 
     const textMatches =
       !term ||
@@ -622,7 +614,7 @@ const filteredItems = useMemo(() => {
       textMatches
     );
   });
-}, [activeItems, filter, country, search, pickedDate]);
+}, [activeItems, filter, country, search, pickedRange]);
 
 const lostCount = activeItems.filter(
   (item) => item.item_type === "lost"
@@ -1090,7 +1082,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                 <option>South Korea</option><option>United States</option><option>United Kingdom</option><option>Uzbekistan</option><option>Japan</option><option>All countries</option>
               </select><ChevronDown size={14} /></label>
               <label className="results-location"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Key in Seoul" aria-label="Search by item or location" /></label>
-              <label className="results-date"><Clock3 size={16} /><span className="date-label">Pick date</span><input type="date" value={pickedDate} onChange={(event) => setPickedDate(event.target.value)} aria-label="Filter items by date" /></label>
+              <div className="results-date"><DateRangePicker value={pickedRange} onChange={setPickedRange} /></div>
               <button className="results-search-button" type="button" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })} aria-label="Apply search"><Search size={19} /></button>
             </div>
           )}
