@@ -27,6 +27,7 @@ export type ReportInsert = {
   description: string;
   image_path: string;
   owner_id: string;
+  occurred_at: string;
 };
 
 export type BackendItem = ReportInsert & {
@@ -178,7 +179,7 @@ export async function signOutFromBackend(): Promise<void> {
 }
 
 export async function listBackendItems(): Promise<BackendItem[]> {
-  const query = "?select=id,item_type,title,category,campus,country,location,latitude,longitude,description,image_path,status,owner_id,created_at&status=eq.active&order=created_at.desc&limit=250";
+  const query = "?select=id,item_type,title,category,campus,country,location,latitude,longitude,description,image_path,status,owner_id,occurred_at,created_at&status=eq.active&order=created_at.desc&limit=250";
   return request<BackendItem[]>(`/rest/v1/items${query}`);
 }
 
