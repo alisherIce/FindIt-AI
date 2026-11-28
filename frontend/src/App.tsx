@@ -1121,7 +1121,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           {showResultsFilters && (
             <div className="results-searchbar" aria-label="Search result filters">
               <label className="results-country"><Globe2 size={17} /><select value={country} onChange={(event) => setCountry(event.target.value)} aria-label="Filter by country">
-                <option>South Korea</option><option>United States</option><option>United Kingdom</option><option>Uzbekistan</option><option>Japan</option><option>All countries</option>
+                <option>South Korea</option><option>United States</option><option>United Kingdom</option><option>Uzbekistan</option><option>Japan</option><option>Canada</option><option>Australia</option><option>Germany</option><option>France</option><option>Italy</option><option>Spain</option><option>Netherlands</option><option>Switzerland</option><option>Sweden</option><option>Norway</option><option>Singapore</option><option>Malaysia</option><option>Türkiye</option><option>United Arab Emirates</option><option>India</option><option>China</option><option>Brazil</option><option>Mexico</option><option>New Zealand</option><option>All countries</option>
               </select><ChevronDown size={14} /></label>
               <label className="results-location"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Key in Seoul" aria-label="Search by item or location" /></label>
               <div className="results-date"><DateRangePicker value={pickedRange} onChange={setPickedRange} /></div>
