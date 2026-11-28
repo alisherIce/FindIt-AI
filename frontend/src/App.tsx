@@ -238,7 +238,7 @@ function scorePotentialMatch(source: Item, candidate: Item): Match {
     reasons.push("Same category");
   }
   // Common item names alone (for example, pen or phone) are not identifying details.
-  const genericItemWords = new Set(["pen", "pencil", "phone", "wallet", "key", "keys", "card", "case", "bag", "book", "bottle", "umbrella", "charger", "earbuds", "headphones", "laptop", "tablet", "watch", "glasses", "id", "item"]);
+  const genericItemWords = new Set(["pen", "pencil", "phone", "wallet", "key", "keys", "card", "case", "bag", "book", "bottle", "umbrella", "charger", "earbuds", "headphones", "laptop", "tablet", "watch", "glasses", "id", "item", "black", "white", "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "gray", "grey", "silver", "gold", "clear", "dark", "light"]);
   const sourceWords = new Set([...matchingWords(source.title + " " + source.description)].filter((word) => !genericItemWords.has(word)));
   const candidateWords = new Set([...matchingWords(candidate.title + " " + candidate.description)].filter((word) => !genericItemWords.has(word)));
   const sharedWords = [...candidateWords].filter((word) => sourceWords.has(word));
