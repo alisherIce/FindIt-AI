@@ -9,15 +9,17 @@ https://alisherice.github.io/FindIt-AI/
 ## Features
 
 - Search reports by name, category, campus, country, location and description; searches ignore letter accents and capitalization.
-- Filter by report type, country and date, then sort newest first, oldest first or by search relevance.
-- Save reports in this browser and switch the board to show saved items only.
+- Filter by report type, category, country and date, then sort newest first, oldest first or by search relevance.
+- Browse the shared report board in pages and load more when needed; filters and search cover reports already loaded.
+- Save reports in this browser, or sync saves across browsers for signed-in users when the saved-reports migration is installed.
 - See the result count and reset filters without rebuilding the search.
 - Email/password registration and sign-in through Supabase Auth when configured.
 - Shared report records stored in PostgreSQL.
 - Item photos uploaded to Supabase Storage.
 - Row-level security: only signed-in report owners can update or resolve their own records.
 - Explainable match suggestions use report text, category, campus, mapped distance and report-date proximity.
-- Report creation, status resolution and refresh-safe sessions.
+- Report creation, status resolution and automatically refreshed sessions.
+- Private in-app contact requests with the inbox refreshing while the page is open.
 - A local-only demo mode remains available as a fallback.
 
 ## How matching works
@@ -41,23 +43,25 @@ Scores are capped at 100. Suggestions below 25 points are hidden; at most five a
 4. In cloud mode, sign in to submit a report, mark your own report resolved, or send a private contact request to another report owner.
 5. Without cloud configuration, the app uses sample reports and browser-local demo accounts; demo data is not shared with other browsers or devices.
 
-Saved report lists are stored in the current browser, separately for the guest profile and each signed-in user on that device. They are not synced across browsers.
+Guest saves remain local to the browser. Signed-in saves use the `saved_reports` table and sync across browsers after the migration has been applied; until then, they continue to work locally.
 
 The main interface and matching flow are in `frontend/src/App.tsx`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
 
 ## Cloud backend
 
-The Supabase project has been provisioned and the database migration has been applied.
+The Supabase project has been provisioned. The base database and contact-request migrations have been applied; the account-synced saved-reports migration is included in this repository and must also be applied to enable cross-device saves.
 
 - Project: `FindIt AI` (Seoul region)
-- Database tables: `items`, `item_contact_requests`
-- Row-level security: enabled on both tables
+- Database tables: `items`, `item_contact_requests`, and (after applying the new migration) `saved_reports`
+- Row-level security: enabled on all tables; saved reports are private to their owner
 - Storage bucket: `item-photos`
 - Frontend production configuration: `frontend/.env.production`
 
 The browser bundle uses only the Supabase **publishable** key. It is designed to be public; access to records and uploads is enforced by database and storage RLS policies. Never add a Supabase secret/service-role key to the frontend.
 
-**One remaining dashboard setting:** in Supabase **Authentication → URL Configuration**, set the Site URL to `https://alisherice.github.io/FindIt-AI/` and add that exact URL to the allowed redirect URLs. This enables email-confirmation links to return to the deployed app.
+**Database setup:** apply `supabase/migrations/202611280002_saved_reports.sql` in the Supabase SQL Editor (or with Supabase CLI migrations). Until it is applied, save requests fall back to this browser and the app displays a notice when cloud sync is unavailable.
+
+**Authentication setup:** in Supabase **Authentication → URL Configuration**, set the Site URL to `https://alisherice.github.io/FindIt-AI/` and add that exact URL to the allowed redirect URLs. This enables email-confirmation links to return to the deployed app.
 
 **Photo privacy:** the `item-photos` bucket is public so report images can be shown to visitors. Upload is restricted to the signed-in user's own folder, but image URLs are publicly retrievable. Do not upload identity documents, private numbers, children's faces, or other sensitive images.
 
