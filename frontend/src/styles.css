@@ -1098,6 +1098,13 @@ button:focus-visible, a:focus-visible, select:focus-visible {
 .sort-control select:focus-visible, .clear-filters-button:focus-visible { outline:3px solid #1769aa40; outline-offset:2px; }
 .clear-filters-button { padding:7px 9px; border:0; color:#1769aa; background:transparent; font-size:12px; font-weight:700; white-space:nowrap; }
 .clear-filters-button:hover { text-decoration:underline; text-underline-offset:3px; }
+.saved-filter-button,.save-report-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid #dbe4eb; border-radius:7px; color:#43596b; background:#fff; font-size:11px; font-weight:750; transition:background .15s,border-color .15s,color .15s; }
+.saved-filter-button { min-height:36px; padding:0 10px; }
+.saved-filter-button span { min-width:19px; padding:2px 5px; border-radius:10px; background:#eef3f6; color:#64798b; text-align:center; }
+.saved-filter-button:hover,.save-report-button:hover { border-color:#9bbbd5; background:#f4f9fd; }
+.saved-filter-button.active,.save-report-button.is-saved { border-color:#a8c8dd; color:#1769aa; background:#edf6fc; }
+.save-report-button { min-height:32px; padding:0 8px; white-space:nowrap; }
+.saved-filter-button:focus-visible,.save-report-button:focus-visible { outline:3px solid #1769aa40; outline-offset:2px; }
 @media (max-width:640px) {
   .results-summary { align-items:flex-start; flex-direction:column; gap:8px; margin-top:-5px; }
   .results-summary-actions { width:100%; justify-content:space-between; }
