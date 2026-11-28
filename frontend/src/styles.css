@@ -256,6 +256,31 @@ button { cursor: pointer; }
   border-bottom-color: #e8edf1;
   background: #fff;
 }
+
+.refresh-reports-button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 13px;
+  border: 1px solid #dbe4eb;
+  border-radius: 6px;
+  color: #1769aa;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.refresh-reports-button:hover:not(:disabled) { border-color: #7aafd4; background: #f5faff; }
+.refresh-reports-button:disabled { color: #8090a0; cursor: wait; }
+.refresh-icon.spinning { animation: spin .8s linear infinite; }
+.alert-actions { display: inline-flex; align-items: center; gap: 12px; }
+.alert-actions button:first-child { text-decoration: underline; text-underline-offset: 2px; font-weight: 700; white-space: nowrap; }
+.alert-actions button:disabled { opacity: .65; }
+@media (max-width: 640px) {
+  .refresh-reports-button { width: 100%; }
+}
 .hero {
   max-width: none;
   min-height: 440px;
