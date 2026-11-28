@@ -45,6 +45,7 @@ import {
   Package,
   Plus,
   Search,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -453,6 +454,7 @@ export default function App() {
 
   async function loadItems() {
     setLoading(true);
+    setError("");
     try {
       if (isSupabaseConfigured) {
         const rows = await listBackendItems();
@@ -1106,9 +1108,9 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           )}
           <div className="section-heading">
             <div>
-              <div className="eyebrow">SEARCH THE FOUND ITEMS</div>
-              <h2>Found items you may be looking for</h2>
-              <p>Search sample and locally saved reports. Match suggestions are based on text and category, not a live AI service.</p>
+              <div className="eyebrow">SEARCH COMMUNITY REPORTS</div>
+              <h2>{filter === "lost" ? "Lost items people are searching for" : filter === "all" ? "Recent lost and found reports" : "Found items you may be looking for"}</h2>
+              <p>{isSupabaseConfigured ? "Browse shared campus reports and compare possible matches. Suggestions use report text and categories." : "Search sample and locally saved reports. Suggestions use report text and categories, not a live AI service."}</p>
             </div>
             
           </div>
@@ -1132,9 +1134,13 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search items, places..." />
               <span className="search-shortcut"><Filter size={13} /></span>
             </label>
+            <button className="refresh-reports-button" type="button" onClick={() => void loadItems()} disabled={loading} aria-label="Refresh reports">
+              <RefreshCw size={15} className={loading ? "refresh-icon spinning" : "refresh-icon"} />
+              <span>{loading ? "Refreshing" : "Refresh"}</span>
+            </button>
           </div>
 
-          {error && <div className="alert alert-error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
+          {error && <div className="alert alert-error" role="alert"><span>{error}</span><div className="alert-actions"><button type="button" onClick={() => void loadItems()} disabled={loading}>Try again</button><button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div></div>}
           {notice && <div className="alert alert-success" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={16} /></button></div>}
 
           {loading ? (
