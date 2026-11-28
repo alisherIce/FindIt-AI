@@ -16,6 +16,9 @@ import {
   uploadItemPhoto,
   createContactRequest,
   listContactRequests,
+  listSavedReportIds,
+  saveReportForUser,
+  removeSavedReportForUser,
   respondToContactRequest,
   type BackendContactRequest
 } from "./lib/supabase";
@@ -345,8 +348,11 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [pendingReportType, setPendingReportType] = useState<ItemType | null>(null);
   const [filter, setFilter] = useState<"all" | ItemType>("found");
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMoreReports, setHasMoreReports] = useState(false);
   const [error, setError] = useState("");
   const [showReport, setShowReport] = useState(false);
   const [reportType, setReportType] = useState<ItemType>("lost");
@@ -375,12 +381,18 @@ export default function App() {
     }
   }, [savedStorageKey]);
 
-  function toggleSavedItem(itemId: string) {
-    setSavedItemIds((current) => {
-      const next = current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId];
-      try { localStorage.setItem(savedStorageKey, JSON.stringify(next)); } catch { /* The current page still keeps the save in memory. */ }
-      return next;
-    });
+  async function toggleSavedItem(itemId: string) {
+    const wasSaved = savedItemIds.includes(itemId);
+    const next = wasSaved ? savedItemIds.filter((id) => id !== itemId) : [...savedItemIds, itemId];
+    setSavedItemIds(next);
+    try { localStorage.setItem(savedStorageKey, JSON.stringify(next)); } catch { /* Keep the current page state even if storage is full. */ }
+    if (!isSupabaseConfigured || !backendSession || !currentUser) return;
+    try {
+      if (wasSaved) await removeSavedReportForUser(currentUser.id, itemId, backendSession.access_token);
+      else await saveReportForUser(currentUser.id, itemId, backendSession.access_token);
+    } catch {
+      setNotice("Saved on this browser. Cloud sync is temporarily unavailable.");
+    }
   }
 
   const [heroImageIndex, setHeroImageIndex] = useState(0);
@@ -392,13 +404,22 @@ export default function App() {
 ];
 
 
-  async function loadItems() {
-    setLoading(true);
+  async function loadItems(append = false) {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setError("");
     try {
       if (isSupabaseConfigured) {
-        const rows = await listBackendItems();
-        setItems(rows.map(fromBackendItem));
+        const rows = await listBackendItems(append ? items.length : 0, 100);
+        const hasMore = rows.length > 100;
+        const page = rows.slice(0, 100).map(fromBackendItem);
+        setHasMoreReports(hasMore);
+        setItems((current) => {
+          if (!append) return page;
+          const byId = new Map(current.map((item) => [item.id, item]));
+          for (const item of page) byId.set(item.id, item);
+          return [...byId.values()];
+        });
       } else {
         const stored = localStorage.getItem(DEMO_ITEMS_KEY);
         if (stored) {
@@ -410,10 +431,12 @@ export default function App() {
           localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(samples));
           setItems(samples);
         }
+        setHasMoreReports(false);
       }
     } catch (err) {
       if (isSupabaseConfigured) {
-        setItems([]);
+        if (!append) setItems([]);
+        setHasMoreReports(false);
         setError(err instanceof Error ? err.message : "Could not load shared reports.");
       } else {
         setItems(createDemoItems());
@@ -421,6 +444,7 @@ export default function App() {
       }
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }
 
@@ -507,7 +531,18 @@ export default function App() {
       }
     };
     void refresh();
-    return () => { cancelled = true; };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 45000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [backendSession, currentUser?.id]);
 
   useEffect(() => {
@@ -534,6 +569,39 @@ const activeItems = useMemo(
   () => items.filter((item) => item.status === "active"),
   [items]
 );
+const categories = useMemo(
+  () => [...new Set(activeItems.map((item) => item.category.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+  [activeItems]
+);
+
+useEffect(() => {
+  if (!isSupabaseConfigured || !backendSession || !currentUser || loading || error) return;
+  let cancelled = false;
+  const syncSavedReports = async () => {
+    try {
+      const [remoteIds, rawLocal] = await Promise.all([
+        listSavedReportIds(currentUser.id, backendSession.access_token),
+        Promise.resolve(localStorage.getItem(savedStorageKey))
+      ]);
+      const parsed: unknown = JSON.parse(rawLocal ?? "[]");
+      const localIds = Array.isArray(parsed)
+        ? parsed.filter((value): value is string => typeof value === "string" && activeItems.some((item) => item.id === value))
+        : [];
+      const mergedIds = [...new Set([...remoteIds, ...localIds])];
+      if (cancelled) return;
+      setSavedItemIds(mergedIds);
+      localStorage.setItem(savedStorageKey, JSON.stringify(mergedIds));
+      const remoteSet = new Set(remoteIds);
+      await Promise.all(localIds.filter((id) => !remoteSet.has(id)).map((id) =>
+        saveReportForUser(currentUser.id, id, backendSession.access_token)
+      ));
+    } catch {
+      if (!cancelled) setNotice("Cloud saves are temporarily unavailable; this browser's saved reports are still available.");
+    }
+  };
+  void syncSavedReports();
+  return () => { cancelled = true; };
+}, [backendSession?.access_token, currentUser?.id, savedStorageKey, activeItems, loading, error]);
 
 const filteredItems = useMemo(() => {
   const term = normalizeSearchText(search);
@@ -541,6 +609,7 @@ const filteredItems = useMemo(() => {
   const matching = activeItems.filter((item) => {
     const typeMatches =
       filter === "all" || item.item_type === filter;
+    const categoryMatches = categoryFilter === "all" || normalizeSearchText(item.category) === normalizeSearchText(categoryFilter);
     const savedMatches = !showSavedOnly || savedItemIds.includes(item.id);
 
     const countryMatches =
@@ -568,6 +637,7 @@ const filteredItems = useMemo(() => {
 
     return (
       typeMatches &&
+      categoryMatches &&
       savedMatches &&
       countryMatches &&
       dateMatches &&
@@ -597,10 +667,11 @@ const filteredItems = useMemo(() => {
     const timeDifference = itemTimestamp(b) - itemTimestamp(a);
     return sortOrder === "oldest" ? -timeDifference : timeDifference;
   });
-}, [activeItems, filter, country, search, pickedRange, sortOrder, showSavedOnly, savedItemIds]);
+}, [activeItems, filter, categoryFilter, country, search, pickedRange, sortOrder, showSavedOnly, savedItemIds]);
 
 function resetReportFilters() {
   setFilter("found");
+  setCategoryFilter("all");
   setCountry("South Korea");
   setSearch("");
   setPickedRange({});
@@ -1078,6 +1149,12 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search items, places..." />
               <span className="search-shortcut"><Filter size={13} /></span>
             </label>
+            <label className="category-control">Category
+              <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} aria-label="Filter by category">
+                <option value="all">All categories</option>
+                {categories.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select>
+            </label>
             <button className="refresh-reports-button" type="button" onClick={() => void loadItems()} disabled={loading} aria-label="Refresh reports">
               <RefreshCw size={15} className={loading ? "refresh-icon spinning" : "refresh-icon"} />
               <span>{loading ? "Refreshing" : "Refresh"}</span>
@@ -1085,7 +1162,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           </div>
 
           <div className="results-summary" aria-live="polite">
-            <span>{loading ? "Loading reports…" : `Showing ${filteredItems.length} of ${activeItems.length} active reports`}</span>
+            <span>{loading ? "Loading reports…" : `Showing ${filteredItems.length} matching reports from ${activeItems.length} loaded${hasMoreReports ? " · more reports available" : ""}`}</span>
             <div className="results-summary-actions">
               <button
                 className={showSavedOnly ? "saved-filter-button active" : "saved-filter-button"}
@@ -1100,7 +1177,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                   <option value="relevance" disabled={!search.trim()}>Best match</option>
                 </select>
               </label>
-              {(search || filter !== "found" || country !== "South Korea" || pickedRange.from || pickedRange.to || showSavedOnly) && (
+              {(search || filter !== "found" || categoryFilter !== "all" || country !== "South Korea" || pickedRange.from || pickedRange.to || showSavedOnly) && (
                 <button className="clear-filters-button" type="button" onClick={resetReportFilters}>Reset filters</button>
               )}
             </div>
@@ -1157,6 +1234,12 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
               })}
             </div>
           )}
+          {!loading && hasMoreReports && <div className="load-more-wrap">
+            <button className="button button-outline load-more-button" type="button" disabled={loadingMore} onClick={() => void loadItems(true)}>
+              {loadingMore ? "Loading more reports…" : "Load more reports"}
+            </button>
+            <span>Search and filters apply to the reports loaded so far.</span>
+          </div>}
           <div className="found-report-cta">
             <div>
               <span className="eyebrow">HELP SOMEONE GET IT BACK</span>
