@@ -230,20 +230,25 @@ function distanceInKm(a: Item, b: Item) {
 function scorePotentialMatch(source: Item, candidate: Item): Match {
   const reasons: string[] = [];
   let score = 0;
+  if (isPlaceholderLikeTitle(source.title) || isPlaceholderLikeTitle(candidate.title)) {
+    return { ...candidate, matchScore: 0, matchReasons: ["A clear item name is needed before reports can be compared."] };
+  }
   if (normalizeSearchText(candidate.category) === normalizeSearchText(source.category)) {
     score += 22;
     reasons.push("Same category");
   }
-
-  const sourceWords = matchingWords(`${source.title} ${source.description}`);
-  const candidateWords = matchingWords(`${candidate.title} ${candidate.description}`);
+  // Common item names alone (for example, pen or phone) are not identifying details.
+  const genericItemWords = new Set(["pen", "pencil", "phone", "wallet", "key", "keys", "card", "case", "bag", "book", "bottle", "umbrella", "charger", "earbuds", "headphones", "laptop", "tablet", "watch", "glasses", "id", "item"]);
+  const sourceWords = new Set([...matchingWords(source.title + " " + source.description)].filter((word) => !genericItemWords.has(word)));
+  const candidateWords = new Set([...matchingWords(candidate.title + " " + candidate.description)].filter((word) => !genericItemWords.has(word)));
   const sharedWords = [...candidateWords].filter((word) => sourceWords.has(word));
   if (sharedWords.length && sourceWords.size && candidateWords.size) {
     const overlap = sharedWords.length / (sourceWords.size + candidateWords.size - sharedWords.length);
     score += Math.round(overlap * 35);
-    reasons.push(sharedWords.length === 1 ? `Shared detail: ${sharedWords[0]}` : `${sharedWords.length} shared description details`);
+    reasons.push(sharedWords.length === 1 ? "Shared detail: " + sharedWords[0] : sharedWords.length + " shared description details");
+  } else {
+    reasons.push("No distinctive item detail shared");
   }
-
   if (normalizeSearchText(candidate.campus) === normalizeSearchText(source.campus)) {
     score += 12;
     reasons.push("Same campus");
@@ -252,7 +257,6 @@ function scorePotentialMatch(source: Item, candidate: Item): Match {
     score += 3;
     reasons.push("Same country");
   }
-
   const sourceLocationWords = matchingWords(source.location);
   const candidateLocationWords = matchingWords(candidate.location);
   const sharedLocationWords = [...candidateLocationWords].filter((word) => sourceLocationWords.has(word));
@@ -262,7 +266,6 @@ function scorePotentialMatch(source: Item, candidate: Item): Match {
     score += Math.round(locationOverlap * 8);
     reasons.push(sameLocation ? "Same reported location" : "Similar location details");
   }
-
   const distance = distanceInKm(source, candidate);
   if (distance != null) {
     if (distance <= 0.5) {
@@ -270,16 +273,15 @@ function scorePotentialMatch(source: Item, candidate: Item): Match {
       reasons.push("Within 500 m");
     } else if (distance <= 2) {
       score += 12;
-      reasons.push(`About ${distance < 1 ? Math.round(distance * 1000) + " m" : distance.toFixed(1) + " km"} away`);
+      reasons.push("About " + (distance < 1 ? Math.round(distance * 1000) + " m" : distance.toFixed(1) + " km") + " away");
     } else if (distance <= 10) {
       score += 7;
-      reasons.push(`About ${Math.round(distance)} km away`);
+      reasons.push("About " + Math.round(distance) + " km away");
     } else if (distance <= 25) {
       score += 3;
-      reasons.push(`Within ${Math.round(distance)} km`);
+      reasons.push("Within " + Math.round(distance) + " km");
     }
   }
-
   const sourceTime = Date.parse(source.occurred_at ?? source.created_at);
   const candidateTime = Date.parse(candidate.occurred_at ?? candidate.created_at);
   if (Number.isFinite(sourceTime) && Number.isFinite(candidateTime)) {
@@ -298,8 +300,9 @@ function scorePotentialMatch(source: Item, candidate: Item): Match {
       reasons.push("Reported within a month");
     }
   }
-
-  return { ...candidate, matchScore: Math.min(100, score), matchReasons: reasons };
+  // Location and timing help narrow a search, but cannot make a generic name a strong match.
+  const confidenceLimitedScore = sharedWords.length ? score : Math.min(score, 55);
+  return { ...candidate, matchScore: Math.min(100, confidenceLimitedScore), matchReasons: reasons };
 }
 
 function isPlaceholderLikeTitle(title: string) {
@@ -309,8 +312,9 @@ function isPlaceholderLikeTitle(title: string) {
 }
 
 function strongestOppositeMatch(item: Item, items: Item[]): Match | null {
+  if (isPlaceholderLikeTitle(item.title)) return null;
   return items
-    .filter((candidate) => candidate.id !== item.id && candidate.item_type !== item.item_type)
+    .filter((candidate) => candidate.id !== item.id && candidate.item_type !== item.item_type && !isPlaceholderLikeTitle(candidate.title))
     .map((candidate) => scorePotentialMatch(item, candidate))
     .filter((candidate) => candidate.matchScore >= 60)
     .sort((a, b) => b.matchScore - a.matchScore)[0] ?? null;
