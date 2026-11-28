@@ -27,6 +27,7 @@ import {
   Plane,
   Watch,
   BadgeCheck,
+  Bookmark,
   BookOpen,
   Building2,
   Check,
@@ -208,6 +209,96 @@ function itemTimestamp(item: Item) {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
+function matchingWords(value: string) {
+  const ignored = new Set(["the", "and", "for", "with", "near", "from", "was", "were", "this", "that", "have", "has", "its", "item", "found", "lost"]);
+  return new Set(normalizeSearchText(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !ignored.has(word)));
+}
+
+function distanceInKm(a: Item, b: Item) {
+  if (a.latitude == null || a.longitude == null || b.latitude == null || b.longitude == null) return null;
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const latitudeDelta = radians(b.latitude - a.latitude);
+  const longitudeDelta = radians(b.longitude - a.longitude);
+  const arc = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(radians(a.latitude)) * Math.cos(radians(b.latitude)) * Math.sin(longitudeDelta / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(arc), Math.sqrt(1 - arc));
+}
+
+function scorePotentialMatch(source: Item, candidate: Item): Match {
+  const reasons: string[] = [];
+  let score = 0;
+  if (normalizeSearchText(candidate.category) === normalizeSearchText(source.category)) {
+    score += 22;
+    reasons.push("Same category");
+  }
+
+  const sourceWords = matchingWords(`${source.title} ${source.description}`);
+  const candidateWords = matchingWords(`${candidate.title} ${candidate.description}`);
+  const sharedWords = [...candidateWords].filter((word) => sourceWords.has(word));
+  if (sharedWords.length && sourceWords.size && candidateWords.size) {
+    const overlap = sharedWords.length / (sourceWords.size + candidateWords.size - sharedWords.length);
+    score += Math.round(overlap * 35);
+    reasons.push(sharedWords.length === 1 ? `Shared detail: ${sharedWords[0]}` : `${sharedWords.length} shared description details`);
+  }
+
+  if (normalizeSearchText(candidate.campus) === normalizeSearchText(source.campus)) {
+    score += 12;
+    reasons.push("Same campus");
+  }
+  if (source.country && candidate.country && normalizeSearchText(source.country) === normalizeSearchText(candidate.country)) {
+    score += 3;
+    reasons.push("Same country");
+  }
+
+  const sourceLocationWords = matchingWords(source.location);
+  const candidateLocationWords = matchingWords(candidate.location);
+  const sharedLocationWords = [...candidateLocationWords].filter((word) => sourceLocationWords.has(word));
+  const sameLocation = normalizeSearchText(source.location) === normalizeSearchText(candidate.location);
+  if (source.location.trim() && candidate.location.trim() && (sameLocation || sharedLocationWords.length > 0)) {
+    const locationOverlap = sameLocation ? 1 : sharedLocationWords.length / Math.max(sourceLocationWords.size, candidateLocationWords.size, 1);
+    score += Math.round(locationOverlap * 8);
+    reasons.push(sameLocation ? "Same reported location" : "Similar location details");
+  }
+
+  const distance = distanceInKm(source, candidate);
+  if (distance != null) {
+    if (distance <= 0.5) {
+      score += 15;
+      reasons.push("Within 500 m");
+    } else if (distance <= 2) {
+      score += 12;
+      reasons.push(`About ${distance < 1 ? Math.round(distance * 1000) + " m" : distance.toFixed(1) + " km"} away`);
+    } else if (distance <= 10) {
+      score += 7;
+      reasons.push(`About ${Math.round(distance)} km away`);
+    } else if (distance <= 25) {
+      score += 3;
+      reasons.push(`Within ${Math.round(distance)} km`);
+    }
+  }
+
+  const sourceTime = Date.parse(source.occurred_at ?? source.created_at);
+  const candidateTime = Date.parse(candidate.occurred_at ?? candidate.created_at);
+  if (Number.isFinite(sourceTime) && Number.isFinite(candidateTime)) {
+    const daysApart = Math.abs(sourceTime - candidateTime) / 86400000;
+    if (daysApart <= 1) {
+      score += 5;
+      reasons.push("Reported within a day");
+    } else if (daysApart <= 3) {
+      score += 4;
+      reasons.push("Reported within 3 days");
+    } else if (daysApart <= 7) {
+      score += 3;
+      reasons.push("Reported within a week");
+    } else if (daysApart <= 30) {
+      score += 1;
+      reasons.push("Reported within a month");
+    }
+  }
+
+  return { ...candidate, matchScore: Math.min(100, score), matchReasons: reasons };
+}
+
 type DemoUser = CurrentUser;
 
 const DEMO_ITEMS_KEY = "findit_demo_items";
@@ -272,6 +363,26 @@ export default function App() {
   const [showResultsFilters, setShowResultsFilters] = useState(false);
   const [pickedRange, setPickedRange] = useState<DateRangeValue>({});
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "relevance">("newest");
+  const [savedItemIds, setSavedItemIds] = useState<string[]>([]);
+  const [showSavedOnly, setShowSavedOnly] = useState(false);
+  const savedStorageKey = `findit_saved_reports:${currentUser?.id ?? "guest"}`;
+  useEffect(() => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(savedStorageKey) ?? "[]");
+      setSavedItemIds(Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string") : []);
+    } catch {
+      setSavedItemIds([]);
+    }
+  }, [savedStorageKey]);
+
+  function toggleSavedItem(itemId: string) {
+    setSavedItemIds((current) => {
+      const next = current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId];
+      try { localStorage.setItem(savedStorageKey, JSON.stringify(next)); } catch { /* The current page still keeps the save in memory. */ }
+      return next;
+    });
+  }
+
   const [heroImageIndex, setHeroImageIndex] = useState(0);
   const HERO_IMAGES = [
   "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=1600&q=75",
@@ -430,6 +541,7 @@ const filteredItems = useMemo(() => {
   const matching = activeItems.filter((item) => {
     const typeMatches =
       filter === "all" || item.item_type === filter;
+    const savedMatches = !showSavedOnly || savedItemIds.includes(item.id);
 
     const countryMatches =
       country === "All countries" ||
@@ -456,6 +568,7 @@ const filteredItems = useMemo(() => {
 
     return (
       typeMatches &&
+      savedMatches &&
       countryMatches &&
       dateMatches &&
       textMatches
@@ -484,7 +597,7 @@ const filteredItems = useMemo(() => {
     const timeDifference = itemTimestamp(b) - itemTimestamp(a);
     return sortOrder === "oldest" ? -timeDifference : timeDifference;
   });
-}, [activeItems, filter, country, search, pickedRange, sortOrder]);
+}, [activeItems, filter, country, search, pickedRange, sortOrder, showSavedOnly, savedItemIds]);
 
 function resetReportFilters() {
   setFilter("found");
@@ -492,6 +605,7 @@ function resetReportFilters() {
   setSearch("");
   setPickedRange({});
   setSortOrder("newest");
+  setShowSavedOnly(false);
 }
 
 const lostCount = activeItems.filter(
@@ -710,43 +824,9 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
   function showMatches(item: Item) {
     const oppositeType: ItemType = item.item_type === "lost" ? "found" : "lost";
-    const ignoredWords = new Set(["the", "and", "for", "with", "near", "from", "was", "were", "this", "that", "have", "has", "its", "item", "found", "lost"]);
-    const wordsIn = (value: string) => new Set(value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2 && !ignoredWords.has(word)));
-    const sourceWords = wordsIn(`${item.title} ${item.description}`);
-    const sourceLocationWords = wordsIn(item.location);
     const ranked: Match[] = activeItems
       .filter((candidate) => candidate.id !== item.id && candidate.item_type === oppositeType)
-      .map((candidate) => {
-        const candidateWords = wordsIn(`${candidate.title} ${candidate.description}`);
-        const sharedWords = [...candidateWords].filter((word) => sourceWords.has(word));
-        const reasons: string[] = [];
-        let score = 0;
-        if (candidate.category.toLowerCase() === item.category.toLowerCase()) {
-          score += 30;
-          reasons.push("Same category");
-        }
-        if (sharedWords.length && sourceWords.size && candidateWords.size) {
-          const overlap = sharedWords.length / (sourceWords.size + candidateWords.size - sharedWords.length);
-          score += Math.round(overlap * 40);
-          reasons.push(sharedWords.length === 1 ? `Shared detail: ${sharedWords[0]}` : `${sharedWords.length} shared description details`);
-        }
-        if (candidate.campus.toLowerCase() === item.campus.toLowerCase()) {
-          score += 15;
-          reasons.push("Same campus");
-        }
-        const candidateLocationWords = wordsIn(candidate.location);
-        const sharedLocationWords = [...candidateLocationWords].filter((word) => sourceLocationWords.has(word));
-        if (item.location.trim() && candidate.location.trim() && (item.location.toLowerCase() === candidate.location.toLowerCase() || sharedLocationWords.length > 0)) {
-          const locationOverlap = sharedLocationWords.length / Math.max(sourceLocationWords.size, candidateLocationWords.size, 1);
-          score += Math.max(4, Math.round(locationOverlap * 10));
-          reasons.push("Nearby or similar location");
-        }
-        if (item.country && candidate.country && item.country === candidate.country) {
-          score += 5;
-          reasons.push("Same country");
-        }
-        return { ...candidate, matchScore: Math.min(100, score), matchReasons: reasons };
-      })
+      .map((candidate) => scorePotentialMatch(item, candidate))
       .filter((candidate) => candidate.matchScore >= 25)
       .sort((a, b) => b.matchScore - a.matchScore)
       .slice(0, 5);
@@ -1007,6 +1087,12 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           <div className="results-summary" aria-live="polite">
             <span>{loading ? "Loading reports…" : `Showing ${filteredItems.length} of ${activeItems.length} active reports`}</span>
             <div className="results-summary-actions">
+              <button
+                className={showSavedOnly ? "saved-filter-button active" : "saved-filter-button"}
+                type="button"
+                aria-pressed={showSavedOnly}
+                onClick={() => setShowSavedOnly((current) => !current)}
+              ><Bookmark size={15} /> Saved reports <span>{savedItemIds.length}</span></button>
               <label className="sort-control">Sort by
                 <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "newest" | "oldest" | "relevance")} aria-label="Sort reports">
                   <option value="newest">Newest first</option>
@@ -1014,7 +1100,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                   <option value="relevance" disabled={!search.trim()}>Best match</option>
                 </select>
               </label>
-              {(search || filter !== "found" || country !== "South Korea" || pickedRange.from || pickedRange.to) && (
+              {(search || filter !== "found" || country !== "South Korea" || pickedRange.from || pickedRange.to || showSavedOnly) && (
                 <button className="clear-filters-button" type="button" onClick={resetReportFilters}>Reset filters</button>
               )}
             </div>
@@ -1052,6 +1138,13 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                       {item.description && <p className="item-description">{item.description}</p>}
                       <div className="item-footer">
                         <span className="category-tag"><Tag size={12} /> {item.category}</span>
+                        <button
+                          className={savedItemIds.includes(item.id) ? "save-report-button is-saved" : "save-report-button"}
+                          type="button"
+                          aria-label={savedItemIds.includes(item.id) ? `Remove ${item.title} from saved reports` : `Save ${item.title} for later`}
+                          aria-pressed={savedItemIds.includes(item.id)}
+                          onClick={() => toggleSavedItem(item.id)}
+                        ><Bookmark size={15} fill={savedItemIds.includes(item.id) ? "currentColor" : "none"} /> {savedItemIds.includes(item.id) ? "Saved" : "Save"}</button>
                         <button className="match-link" onClick={() => void showMatches(item)}>This looks like mine <ArrowRight size={15} /></button>
                         {isSupabaseConfigured && currentUser && item.owner_id !== currentUser.id && item.owner_id && (
                           <button className="match-link" type="button" onClick={() => openContact(item)}>Contact owner</button>
@@ -1378,7 +1471,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
 <p className="match-disclaimer">
   <ShieldCheck size={15} />
-  Suggestions are ranked using text and location details.
+  Suggestions use report text, category, map distance and report dates.
   This is not AI or image recognition, and a match does
   not prove ownership.
 </p>
