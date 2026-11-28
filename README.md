@@ -1,6 +1,6 @@
-# FindIt AI
+# FindIt AI — Campus Lost & Found
 
-A React, TypeScript and Vite lost-and-found application. It supports a local browser demo and a Supabase-backed shared mode.
+A React, TypeScript and Vite lost-and-found application. It supports a local browser demo and a Supabase-backed shared mode for campus communities.
 
 ## Live website
 
@@ -17,6 +17,27 @@ https://alisherice.github.io/FindIt-AI/
 - Text/category/location-based match suggestions.
 - Report creation, status resolution and refresh-safe sessions.
 - A local-only demo mode remains available as a fallback.
+
+## How matching works
+
+The current match suggestions are a transparent heuristic, not a computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), then adds points for:
+
+- Same category: 25 points.
+- Shared words across the item title, description and location: 15 points per word, up to 45.
+- Same campus: 20 points.
+- Matching or overlapping location text: 10 points.
+- Same country: 5 points.
+
+Suggestions below 25 points are hidden; at most five are shown, highest score first. A score is only a lead for people to compare. It does not verify ownership or prove that two reports describe the same item.
+
+## Project walkthrough
+
+1. Open the live website and use the report tabs, country filter, date range and search field to narrow the community board.
+2. Choose “This looks like mine” on an active report to see ranked opposite-type suggestions and the reasons each suggestion matched.
+3. In cloud mode, sign in to submit a report, mark your own report resolved, or send a private contact request to another report owner.
+4. Without cloud configuration, the app uses sample reports and browser-local demo accounts; demo data is not shared with other browsers or devices.
+
+The main interface and matching flow are in `frontend/src/App.tsx`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
 
 ## Cloud backend
 
