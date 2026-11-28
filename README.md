@@ -10,33 +10,38 @@ https://alisherice.github.io/FindIt-AI/
 
 - Search reports by name, category, campus, country, location and description; searches ignore letter accents and capitalization.
 - Filter by report type, country and date, then sort newest first, oldest first or by search relevance.
+- Save reports in this browser and switch the board to show saved items only.
 - See the result count and reset filters without rebuilding the search.
 - Email/password registration and sign-in through Supabase Auth when configured.
 - Shared report records stored in PostgreSQL.
 - Item photos uploaded to Supabase Storage.
 - Row-level security: only signed-in report owners can update or resolve their own records.
-- Text/category/location-based match suggestions.
+- Explainable match suggestions use report text, category, campus, mapped distance and report-date proximity.
 - Report creation, status resolution and refresh-safe sessions.
 - A local-only demo mode remains available as a fallback.
 
 ## How matching works
 
-The current match suggestions are a deterministic text heuristic, not a live AI, computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), ignores common short words, and scores:
+The current match suggestions are a deterministic heuristic, not a live AI, computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), ignores common short words, and scores:
 
-- Same category: 30 points.
-- Overlap of meaningful words in the item title and description: up to 40 points using a Jaccard-style overlap ratio.
-- Same campus: 15 points.
-- Shared or identical location text: 4–10 points, depending on overlap.
-- Same country: 5 points.
+- Same category: 22 points.
+- Overlap of meaningful words in the item title and description: up to 35 points using a Jaccard-style overlap ratio.
+- Same campus: 12 points; same country: 3 points.
+- Shared or identical location text: up to 8 points, depending on overlap.
+- Distance between selected map coordinates: up to 15 points for reports within 25 km.
+- Time between when the items were lost/found: up to 5 points for reports within 30 days.
 
 Scores are capped at 100. Suggestions below 25 points are hidden; at most five are shown, highest score first. Each suggestion lists the details that contributed to its score. A score is only a lead for people to compare. It does not verify ownership or prove that two reports describe the same item.
 
 ## Project walkthrough
 
 1. Open the live website and use report tabs, country and date filters, accent-insensitive search and the sort control to narrow the community board.
-2. Choose “This looks like mine” on an active report to see ranked opposite-type suggestions and the reasons each suggestion matched.
-3. In cloud mode, sign in to submit a report, mark your own report resolved, or send a private contact request to another report owner.
-4. Without cloud configuration, the app uses sample reports and browser-local demo accounts; demo data is not shared with other browsers or devices.
+2. Save a report to revisit it later in this browser, or use Saved reports to filter the board.
+3. Choose “This looks like mine” on an active report to see ranked opposite-type suggestions and the reasons each suggestion matched.
+4. In cloud mode, sign in to submit a report, mark your own report resolved, or send a private contact request to another report owner.
+5. Without cloud configuration, the app uses sample reports and browser-local demo accounts; demo data is not shared with other browsers or devices.
+
+Saved report lists are stored in the current browser, separately for the guest profile and each signed-in user on that device. They are not synced across browsers.
 
 The main interface and matching flow are in `frontend/src/App.tsx`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
 
