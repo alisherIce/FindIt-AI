@@ -8,8 +8,9 @@ https://alisherice.github.io/FindIt-AI/
 
 ## Features
 
-- Search shared lost and found reports by name, category, campus, location and description.
-- Filter by report type, country and date.
+- Search reports by name, category, campus, country, location and description; searches ignore letter accents and capitalization.
+- Filter by report type, country and date, then sort newest first, oldest first or by search relevance.
+- See the result count and reset filters without rebuilding the search.
 - Email/password registration and sign-in through Supabase Auth when configured.
 - Shared report records stored in PostgreSQL.
 - Item photos uploaded to Supabase Storage.
@@ -20,19 +21,19 @@ https://alisherice.github.io/FindIt-AI/
 
 ## How matching works
 
-The current match suggestions are a transparent heuristic, not a computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), then adds points for:
+The current match suggestions are a deterministic text heuristic, not a live AI, computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), ignores common short words, and scores:
 
-- Same category: 25 points.
-- Shared words across the item title, description and location: 15 points per word, up to 45.
-- Same campus: 20 points.
-- Matching or overlapping location text: 10 points.
+- Same category: 30 points.
+- Overlap of meaningful words in the item title and description: up to 40 points using a Jaccard-style overlap ratio.
+- Same campus: 15 points.
+- Shared or identical location text: 4–10 points, depending on overlap.
 - Same country: 5 points.
 
-Suggestions below 25 points are hidden; at most five are shown, highest score first. A score is only a lead for people to compare. It does not verify ownership or prove that two reports describe the same item.
+Scores are capped at 100. Suggestions below 25 points are hidden; at most five are shown, highest score first. Each suggestion lists the details that contributed to its score. A score is only a lead for people to compare. It does not verify ownership or prove that two reports describe the same item.
 
 ## Project walkthrough
 
-1. Open the live website and use the report tabs, country filter, date range and search field to narrow the community board.
+1. Open the live website and use report tabs, country and date filters, accent-insensitive search and the sort control to narrow the community board.
 2. Choose “This looks like mine” on an active report to see ranked opposite-type suggestions and the reasons each suggestion matched.
 3. In cloud mode, sign in to submit a report, mark your own report resolved, or send a private contact request to another report owner.
 4. Without cloud configuration, the app uses sample reports and browser-local demo accounts; demo data is not shared with other browsers or devices.
