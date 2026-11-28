@@ -566,7 +566,7 @@ export default function App() {
 
   
 const activeItems = useMemo(
-  () => items.filter((item) => item.status === "active"),
+  () => items.filter((item) => item.status === "active" && !isPlaceholderLikeTitle(item.title)),
   [items]
 );
 const categories = useMemo(
@@ -1001,7 +1001,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           <a href="#organizations">For organizations</a>
         </nav>
         <div className="topbar-right">
-          <button className="country-nav" type="button" onClick={() => document.getElementById("country-select")?.focus()}><Globe2 size={17} /> Countries <ChevronDown size={14} /></button>
+          <button className="country-nav" type="button" aria-label={`Country: ${country}. Change country`} title="Change country for your search" onClick={() => { const selector = document.getElementById("country-select"); selector?.scrollIntoView({ behavior: "smooth", block: "center" }); selector?.focus(); }}><Globe2 size={17} /> <span>{country === "All countries" ? "Everywhere" : country}</span> <ChevronDown size={14} /></button>
           <button className="help-nav" type="button" onClick={() => document.getElementById("faq-title")?.scrollIntoView({ behavior: "smooth" })}><CircleHelp size={18} /> Help</button>
           {isSupabaseConfigured && currentUser && <button className="button button-outline button-small" type="button" onClick={() => setShowInbox(true)}>Inbox {contactRequests.filter((request) => request.owner_id === currentUser.id && request.status === "pending").length > 0 ? `(${contactRequests.filter((request) => request.owner_id === currentUser.id && request.status === "pending").length})` : ""}</button>}
           {currentUser ? (
@@ -1043,11 +1043,11 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
             <div className="hero-actions hero-search-prompt">
               <span><Search size={15} /> Search found-item reports first</span>
               <button className="button button-primary" type="button" onClick={() => { setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>
-                Find my item <ArrowUpRight size={17} />
+                Browse recent finds <ArrowUpRight size={17} />
               </button>
             </div>
             <div className="hero-quick-links">
-              <span>Popular searches</span>
+              <span>Pick a clue to explore</span>
               {["Wallet", "Phone", "Keys", "Student ID"].map((term) => (
                 <button key={term} onClick={() => { setSearch(term); setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>{term}</button>
               ))}
