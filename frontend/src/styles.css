@@ -1224,3 +1224,9 @@ button:focus-visible, a:focus-visible, select:focus-visible {
   .results-summary { align-items:flex-start; flex-direction:column; gap:8px; margin-top:-5px; }
   .results-summary-actions { width:100%; justify-content:space-between; }
 }
+
+
+/* Final palette overrides: keep the fixed navigation consistent with the teal search action. */
+.topbar { background: #12384b !important; }
+.hero-search .hero-search-submit { background: #197863; }
+.hero-search .hero-search-submit:hover { background: #125b4c; }
