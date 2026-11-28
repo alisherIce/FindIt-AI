@@ -302,6 +302,20 @@ function scorePotentialMatch(source: Item, candidate: Item): Match {
   return { ...candidate, matchScore: Math.min(100, score), matchReasons: reasons };
 }
 
+function isPlaceholderLikeTitle(title: string) {
+  const normalized = normalizeSearchText(title).replace(/[^a-z0-9]/g, "");
+  const commonPlaceholders = new Set(["test", "testitem", "testing", "asdf", "qwerty", "placeholder", "sampleitem"]);
+  return commonPlaceholders.has(normalized) || (/^[a-z]{5,}$/.test(normalized) && !/[aeiouy]/.test(normalized));
+}
+
+function strongestOppositeMatch(item: Item, items: Item[]): Match | null {
+  return items
+    .filter((candidate) => candidate.id !== item.id && candidate.item_type !== item.item_type)
+    .map((candidate) => scorePotentialMatch(item, candidate))
+    .filter((candidate) => candidate.matchScore >= 60)
+    .sort((a, b) => b.matchScore - a.matchScore)[0] ?? null;
+}
+
 type DemoUser = CurrentUser;
 
 const DEMO_ITEMS_KEY = "findit_demo_items";
@@ -394,15 +408,6 @@ export default function App() {
       setNotice("Saved on this browser. Cloud sync is temporarily unavailable.");
     }
   }
-
-  const [heroImageIndex, setHeroImageIndex] = useState(0);
-  const HERO_IMAGES = [
-  "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=1600&q=75",
-  "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=1600&q=75",
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1600&q=75",
-  "https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91?auto=format&fit=crop&w=1600&q=75"
-];
-
 
   async function loadItems(append = false) {
     if (append) setLoadingMore(true);
@@ -544,15 +549,6 @@ export default function App() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [backendSession, currentUser?.id]);
-
-  useEffect(() => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reducedMotion) return;
-    const intervalId = window.setInterval(() => {
-      setHeroImageIndex((current) => (current + 1) % HERO_IMAGES.length);
-    }, 6500);
-    return () => window.clearInterval(intervalId);
-  }, []);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -812,6 +808,10 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
   
 async function submitReport(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
+  if (isPlaceholderLikeTitle(form.title)) {
+    setError("Please enter a clear item name, rather than a test or placeholder word.");
+    return;
+  }
   if (!selectedFile) {
     setError("Please choose a photo of the item.");
     return;
@@ -1016,7 +1016,6 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       <main>
         <section className="hero" id="discover">
-          <img key={heroImageIndex} className="hero-photo" src={HERO_IMAGES[heroImageIndex]} alt="" aria-hidden="true" />
           <div className="hero-copy">
             <div className="eyebrow"><Sparkles size={14} /> SMART CAMPUS LOST & FOUND</div>
             <h1>Lost something?<br /><span>Let’s bring it back.</span></h1>
@@ -1051,19 +1050,23 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
             </div>
             <div className="trust-line"><ShieldCheck size={16} /> {isSupabaseConfigured ? "Shared community reports are enabled." : "Demo reports stay in this browser. Cloud sharing is not configured yet."}</div>
           </div>
-          <div className="hero-art" aria-label="Illustration of a found item being returned">
-            <div className="art-orbit orbit-one" />
-            <div className="art-orbit orbit-two" />
-            <div className="art-spark spark-a">✳</div>
-            <div className="art-spark spark-b">✦</div>
-            <div className="art-card art-card-back"><span className="mini-label">FOUND NEAR</span><strong>Library</strong><MapPin size={17} /></div>
-            <div className="art-card art-card-front">
-              <div className="art-wallet"><Wallet size={54} strokeWidth={1.25} /></div>
-              <span className="art-pill"><span /> MATCH FOUND</span>
-              <strong>One step closer.</strong>
-              <small>Good things find their way home.</small>
-            </div>
-            <div className="art-float"><BadgeCheck size={20} /><span>Smart item<br />matching</span></div>
+          <div className="hero-art" aria-hidden="true">
+            <div className="hero-match-grid" />
+            <div className="hero-visual-label"><span className="live-dot" /> HOW A MATCH STARTS</div>
+            <article className="hero-item-card hero-item-lost">
+              <span className="hero-card-icon"><Wallet size={20} /></span>
+              <span className="hero-card-label">LOST REPORT</span>
+              <strong>Black leather wallet</strong>
+              <small><MapPin size={13} /> Campus library · 2:14 PM</small>
+            </article>
+            <div className="hero-match-connector"><span><Sparkles size={16} /> MATCH SIGNAL</span><strong>84 <small>/ 100</small></strong><i /></div>
+            <article className="hero-item-card hero-item-found">
+              <span className="hero-card-icon"><BadgeCheck size={20} /></span>
+              <span className="hero-card-label">FOUND REPORT</span>
+              <strong>Dark wallet</strong>
+              <small><MapPin size={13} /> Main library · 2:32 PM</small>
+            </article>
+            <div className="hero-visual-footnote"><ShieldCheck size={15} /> A useful lead. Always verify details.</div>
           </div>
         </section>
 
@@ -1200,19 +1203,29 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
             <div className="item-grid">
               {filteredItems.map((item) => {
                 const CategoryIcon = iconForCategory(item.category);
+                const possibleMatch = strongestOppositeMatch(item, activeItems);
+                const unclearTitle = isPlaceholderLikeTitle(item.title);
+                const displayTitle = unclearTitle ? "Needs a clearer item name" : item.title;
                 return (
                   <article className="item-card" key={item.id}>
                     <div className={item.item_type === "lost" ? "item-visual visual-lost" : "item-visual visual-found"}>
                       <span className={item.item_type === "lost" ? "type-pill type-lost" : "type-pill type-found"}>{item.item_type === "lost" ? "LOST ITEM" : "FOUND ITEM"}</span>
-                      {item.image_url && <img className="item-photo" src={item.image_url} alt={item.title} loading="lazy" onError={(event)=>{event.currentTarget.style.display="none";}}/>}
+                      {possibleMatch && <span className="match-score-pill"><Sparkles size={12} /> Strong match · {possibleMatch.matchScore}/100</span>}
+                      {item.image_url && !unclearTitle && <img className="item-photo" src={item.image_url} alt={item.title} loading="lazy" onError={(event)=>{event.currentTarget.style.display="none";}}/>}
                       <CategoryIcon className="item-fallback-icon" size={48} strokeWidth={1.2} />
                       <span className="visual-corner">{item.category}</span>
                     </div>
                     <div className="item-content">
                       <div className="item-meta"><span><Clock3 size={13} /> {formatDateTime(item.occurred_at ?? item.created_at)}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
-                      <h3>{item.title}</h3>
+                      <h3>{displayTitle}</h3>
+                      {unclearTitle && <p className="report-quality-note">This title looks like a placeholder, so the photo is hidden until the report has a clearer item name.</p>}
                       <p className="item-location"><MapPin size={14} /> {item.location}</p>
                       {item.description && <p className="item-description">{item.description}</p>}
+                      {possibleMatch && <div className="possible-match-note">
+                        <Sparkles size={15} />
+                        <span><strong>Possible match:</strong> {possibleMatch.item_type} “{isPlaceholderLikeTitle(possibleMatch.title) ? "unclear item" : possibleMatch.title}” · {possibleMatch.matchScore}/100</span>
+                        <button type="button" onClick={() => void showMatches(item)}>Compare</button>
+                      </div>}
                       <div className="item-footer">
                         <span className="category-tag"><Tag size={12} /> {item.category}</span>
                         <button
@@ -1222,7 +1235,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                           aria-pressed={savedItemIds.includes(item.id)}
                           onClick={() => toggleSavedItem(item.id)}
                         ><Bookmark size={15} fill={savedItemIds.includes(item.id) ? "currentColor" : "none"} /> {savedItemIds.includes(item.id) ? "Saved" : "Save"}</button>
-                        <button className="match-link" onClick={() => void showMatches(item)}>This looks like mine <ArrowRight size={15} /></button>
+                        <button className="match-link" onClick={() => void showMatches(item)}><ArrowRight size={15} /> {possibleMatch ? "Compare match" : "Find possible matches"}</button>
                         {isSupabaseConfigured && currentUser && item.owner_id !== currentUser.id && item.owner_id && (
                           <button className="match-link" type="button" onClick={() => openContact(item)}>Contact owner</button>
                         )}
@@ -1289,27 +1302,21 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
               <div><span className="overview-stat-icon found"><Check size={17} /></span><strong>{loading ? "—" : foundCount}</strong><span>Items reported as found</span></div>
               <div><span className="overview-stat-icon safe"><ShieldCheck size={17} /></span><strong>Private</strong><span>Contact details stay protected</span></div>
             </div>
-            <div className="community-overview-latest">
-              <div className="overview-section-title">
-                <div><span className="eyebrow">LATEST FROM THE BOARD</span><h3>Start with what people have reported.</h3></div>
-                <button type="button" className="overview-link" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>Browse all reports <ArrowRight size={15} /></button>
+            <div className="community-next-steps">
+              <div className="next-step-card next-step-search">
+                <span className="next-step-icon"><Search size={18} /></span>
+                <span className="eyebrow">START WITH THE BOARD</span>
+                <h3>Look for the other side of the story.</h3>
+                <p>A lost report may pair with a found report. Compare the details before contacting anyone.</p>
+                <button type="button" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>Browse reports <ArrowRight size={15} /></button>
               </div>
-              {loading ? (
-                <p className="overview-empty">Loading the latest community reports…</p>
-              ) : activeItems.length === 0 ? (
-                <div className="overview-empty"><strong>No active reports yet.</strong><span>Post the first one to get your community board started.</span></div>
-              ) : (
-                <div className="overview-report-list">
-                  {[...activeItems].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 3).map((item) => (
-                    <article className="overview-report" key={item.id}>
-                      <span className={item.item_type === "lost" ? "overview-report-type is-lost" : "overview-report-type is-found"}>{item.item_type === "lost" ? "Lost" : "Found"}</span>
-                      <div><strong>{item.title}</strong><span>{item.campus} · {item.location}</span></div>
-                      <time dateTime={item.occurred_at ?? item.created_at}>{formatDate(item.occurred_at ?? item.created_at)}</time>
-                      <button type="button" onClick={() => { setFilter("all"); setCountry("All countries"); setPickedRange({}); setSearch(item.title); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>View report</button>
-                    </article>
-                  ))}
-                </div>
-              )}
+              <div className="next-step-card next-step-match">
+                <span className="next-step-icon"><Sparkles size={18} /></span>
+                <span className="eyebrow">HOW MATCHES WORK</span>
+                <h3>Signals point to a lead, not a verdict.</h3>
+                <p>FindIt compares item names, category, campus, location and dates. Confirm distinctive details privately.</p>
+                <span className="next-step-footnote"><ShieldCheck size={14} /> Contact details remain private</span>
+              </div>
             </div>
             <div className="community-safety-note"><ShieldCheck size={20} /><p><strong>Meet safely.</strong> Treat match suggestions as clues, verify a distinctive detail privately, and choose a public handover place. Never post passwords, full ID numbers or other sensitive details.</p></div>
           </div>
@@ -1422,7 +1429,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
             </div>
             <form onSubmit={submitReport} className="report-form">
               {error && <div className="alert alert-error" role="alert">{error}</div>}
-              <label className="field-label">Item name<input required minLength={2} maxLength={120} value={form.title} onChange={(event) => updateForm("title", event.target.value)} placeholder="e.g. Black leather wallet" /></label>
+              <label className="field-label">Item name<input required minLength={2} maxLength={120} value={form.title} onChange={(event) => updateForm("title", event.target.value)} placeholder="e.g. Black leather wallet" /><span className="field-hint">Use the name someone would recognize, not a test word.</span></label>
               <div className="form-row">
                 <label className="field-label">Category<select value={form.category} onChange={(event) => updateForm("category", event.target.value)}><option>Electronics</option><option>Accessories</option><option>Documents</option><option>Books</option><option>Clothing</option><option>Personal item</option><option>Other</option></select><ChevronDown className="select-chevron" size={15} /></label>
                 <label className="field-label">Campus<input required minLength={2} maxLength={120} value={form.campus} onChange={(event) => updateForm("campus", event.target.value)} /></label>
