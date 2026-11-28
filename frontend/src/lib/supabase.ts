@@ -7,6 +7,7 @@ const SUPABASE_PUBLISHABLE_KEY = env.VITE_SUPABASE_PUBLISHABLE_KEY ?? env.VITE_S
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 export const SUPABASE_SESSION_KEY = "findit_supabase_session";
+let refreshInFlight: Promise<BackendSession | null> | null = null;
 
 export type BackendSession = {
   access_token: string;
@@ -79,13 +80,39 @@ async function request<T>(
   }
   const headers = new Headers(options.headers);
   headers.set("apikey", SUPABASE_PUBLISHABLE_KEY);
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  else headers.delete("Authorization");
   if (options.body && !(options.body instanceof Blob) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${SUPABASE_URL}${path}`, { ...options, headers });
+  let activeToken = accessToken;
+  if (activeToken) {
+    const current = readStoredSession();
+    if (current && current.access_token !== activeToken) {
+      // A different tab may already have refreshed the rotating refresh token.
+      activeToken = current.access_token;
+    } else if (current && current.expires_at <= Math.floor(Date.now() / 1000) + 60) {
+      activeToken = (await renewSession(current))?.access_token ?? activeToken;
+    }
+  }
+
+  const send = (token?: string) => {
+    const requestHeaders = new Headers(headers);
+    if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
+    else requestHeaders.delete("Authorization");
+    return fetch(`${SUPABASE_URL}${path}`, { ...options, headers: requestHeaders });
+  };
+
+  let response = await send(activeToken);
+  if (response.status === 401 && activeToken) {
+    const current = readStoredSession();
+    const renewed = current && current.access_token !== activeToken
+      ? current
+      : current ? await renewSession(current) : null;
+    if (renewed && renewed.access_token !== activeToken) {
+      activeToken = renewed.access_token;
+      response = await send(activeToken);
+    }
+  }
   if (!response.ok) {
     const raw = await response.text();
     let message = raw;
@@ -100,6 +127,29 @@ async function request<T>(
   if (response.status === 204) return undefined as T;
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+async function renewSession(current: BackendSession): Promise<BackendSession | null> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const refreshed = await request<Record<string, unknown>>(
+        "/auth/v1/token?grant_type=refresh_token",
+        {
+          method: "POST",
+          body: JSON.stringify({ refresh_token: current.refresh_token })
+        }
+      );
+      return storeSession(refreshed);
+    } catch {
+      const stillCurrent = readStoredSession();
+      if (stillCurrent?.refresh_token === current.refresh_token) {
+        localStorage.removeItem(SUPABASE_SESSION_KEY);
+      }
+      return null;
+    }
+  })().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
 }
 
 export async function getBackendSession(): Promise<BackendSession | null> {
@@ -131,19 +181,7 @@ export async function getBackendSession(): Promise<BackendSession | null> {
   if (!current) return null;
   if (current.expires_at > Math.floor(Date.now() / 1000) + 90) return current;
 
-  try {
-    const refreshed = await request<Record<string, unknown>>(
-      "/auth/v1/token?grant_type=refresh_token",
-      {
-        method: "POST",
-        body: JSON.stringify({ refresh_token: current.refresh_token })
-      }
-    );
-    return storeSession(refreshed);
-  } catch {
-    localStorage.removeItem(SUPABASE_SESSION_KEY);
-    return null;
-  }
+  return renewSession(current);
 }
 
 export async function signUpWithPassword(email: string, password: string, country: string): Promise<BackendSession | null> {
@@ -178,8 +216,8 @@ export async function signOutFromBackend(): Promise<void> {
   }
 }
 
-export async function listBackendItems(): Promise<BackendItem[]> {
-  const query = "?select=id,item_type,title,category,campus,country,location,latitude,longitude,description,image_path,status,owner_id,occurred_at,created_at&status=eq.active&order=created_at.desc&limit=250";
+export async function listBackendItems(offset = 0, pageSize = 100): Promise<BackendItem[]> {
+  const query = `?select=id,item_type,title,category,campus,country,location,latitude,longitude,description,image_path,status,owner_id,occurred_at,created_at&status=eq.active&order=created_at.desc&limit=${pageSize + 1}&offset=${offset}`;
   return request<BackendItem[]>(`/rest/v1/items${query}`);
 }
 
@@ -299,6 +337,42 @@ export async function listContactRequests(
   const user = encodeURIComponent(userId);
   const query = `?select=id,item_id,owner_id,sender_id,message,owner_reply,status,created_at&or=(sender_id.eq.${user},owner_id.eq.${user})&order=created_at.desc&limit=100`;
   return request<BackendContactRequest[]>(`/rest/v1/item_contact_requests${query}`, {}, accessToken);
+}
+
+export async function listSavedReportIds(userId: string, accessToken: string): Promise<string[]> {
+  const user = encodeURIComponent(userId);
+  const query = `?select=item_id&user_id=eq.${user}&order=created_at.desc&limit=500`;
+  const rows = await request<Array<{ item_id: string }>>(
+    `/rest/v1/saved_reports${query}`,
+    {},
+    accessToken
+  );
+  return rows.map((row) => row.item_id);
+}
+
+export async function saveReportForUser(
+  userId: string,
+  itemId: string,
+  accessToken: string
+): Promise<void> {
+  await request<void>(
+    "/rest/v1/saved_reports?on_conflict=user_id%2Citem_id",
+    {
+      method: "POST",
+      headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+      body: JSON.stringify({ user_id: userId, item_id: itemId })
+    },
+    accessToken
+  );
+}
+
+export async function removeSavedReportForUser(
+  userId: string,
+  itemId: string,
+  accessToken: string
+): Promise<void> {
+  const query = `?user_id=eq.${encodeURIComponent(userId)}&item_id=eq.${encodeURIComponent(itemId)}`;
+  await request<void>(`/rest/v1/saved_reports${query}`, { method: "DELETE" }, accessToken);
 }
 
 export async function respondToContactRequest(
