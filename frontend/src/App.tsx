@@ -45,6 +45,7 @@ import {
   Package,
   Plus,
   Search,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -101,189 +102,6 @@ function fromBackendItem(row: import("./lib/supabase").BackendItem): Item {
     created_at: row.created_at
   };
 }
-
-const hotspotCulture: Record<string, { country: string; image: string; alt: string; title: string; description: string; source: string; sourceLabel: string }> = {
-  Seoul: {
-    country: "South Korea",
-    image: "https://commons.wikimedia.org/wiki/Special:FilePath/Geunjeongjeon_Seoul.jpg?width=1000",
-    alt: "Geunjeongjeon Hall at Gyeongbokgung Palace in Seoul",
-    title: "Gyeongbokgung Palace heritage",
-    description: "Explore the tiled roofs and wooden architecture of Bukchon and Seochon, where historic neighbourhoods sit beside the modern capital.",
-    source: "https://commons.wikimedia.org/wiki/File:Geunjeongjeon_Seoul.jpg",
-    sourceLabel: "kallerna · CC BY-SA 4.0"
-  },
-  Tokyo: {
-    country: "Japan",
-    image: "https://commons.wikimedia.org/wiki/Special:FilePath/Tokyo_Tower_2023.jpg?width=1000",
-    alt: "Tokyo Tower rising above the city",
-    title: "Tokyo's cityscape and traditions",
-    description: "Discover the lanterns, noren curtains and traditional shopfronts of Asakusa, a historic district in the heart of Tokyo.",
-    source: "https://commons.wikimedia.org/wiki/File:Tokyo_Tower_2023.jpg",
-    sourceLabel: "Akonnchiroll · CC BY-SA 4.0"
-  },
-  London: {
-    country: "United Kingdom",
-    image: "https://www.dslrphotographycourses.com/images/uploads/street-photography-course-London-21.jpg",
-    alt: "Street scene in London's Brick Lane neighbourhood",
-    title: "Brick Lane street culture",
-    description: "A snapshot of East London's creative street life, layered with independent shops, public art and the neighbourhood's many cultural influences.",
-    source: "https://www.dslrphotographycourses.com/photography-course-reviews/street-photography-course-london-30-08-2020",
-    sourceLabel: "Photo source"
-  },
-  "New York": {
-    country: "United States",
-    image: "https://cdn.sanity.io/images/mkg24y51/production/249efb7fa8d66f838d2d6440f3fd1323c1005ddf-1000x666.webp/es-seguro-viajar-nueva-york-5.webp",
-    alt: "Lower Manhattan street lined with historic brick buildings",
-    title: "Lower Manhattan neighbourhoods",
-    description: "Historic tenement buildings, busy sidewalks and dense city blocks reflect the everyday street life of New York.",
-    source: "https://www.iatiseguros.com/blog/es-seguro-viajar-a-nueva-york/",
-    sourceLabel: "Photo source"
-  },
-  Dubai: {
-    country: "United Arab Emirates",
-    image: "https://www.middleeastarchitect.com/cloud/2022/01/10/es8gr8Fy-Al-Fahidi-shutterstock_1906345519-1200x798.jpg",
-    alt: "Traditional wind-tower buildings in Dubai's Al Fahidi historic neighbourhood",
-    title: "Al Fahidi heritage quarter",
-    description: "The historic lanes and barjeel wind towers of Al Fahidi show how traditional Emirati architecture responded to the desert climate.",
-    source: "https://www.middleeastarchitect.com/insight/al-fahidi-rennovation-announced",
-    sourceLabel: "Photo source"
-  },
-  Singapore: {
-    country: "Singapore",
-    image: "https://commons.wikimedia.org/wiki/Special:FilePath/Singapore_Skyline_2019-10.jpg?width=1000",
-    alt: "Colorful Peranakan heritage shophouses in Singapore",
-    title: "Peranakan heritage streets",
-    description: "Pastel shophouses, ornate tiles and decorative façades reflect the Peranakan architectural heritage found across Singapore.",
-    source: "https://commons.wikimedia.org/wiki/File:Singapore_Skyline_2019-10.jpg",
-    sourceLabel: "Unwicked · CC BY-SA 4.0"
-  },
-  Vancouver: {
-    country: "Canada",
-    image: "https://travel.destinationcanada.com/_next/image?q=75&url=https%3A%2F%2Fadmin.destinationcanada.com%2Fsites%2Fdefault%2Ffiles%2F2025-12%2Fimg_shizentai_select_vancouver.jpg&w=1920",
-    alt: "Vancouver skyline beside the green forest of Stanley Park",
-    title: "Pacific city and forest",
-    description: "Vancouver's West Coast identity is shaped by the meeting of the Pacific waterfront, city neighbourhoods and the forests around Stanley Park.",
-    source: "https://travel.destinationcanada.com/ja-jp/oku/shizentai",
-    sourceLabel: "Destination Canada"
-  },
-  Sydney: {
-    country: "Australia",
-    image: "https://www.travelpress.com/wp-content/uploads/2023/10/Dreamtime-Experience-with-Aunty-Margret-Campbell-Sydney-Photo-Credit-Tourism-NSW_1024x768-1.jpg",
-    alt: "Aboriginal cultural educator at Sydney Harbour",
-    title: "First Nations culture at the harbour",
-    description: "A glimpse of Aboriginal cultural connection in Sydney Harbour Country, alongside one of Australia's best-known waterfront landmarks.",
-    source: "https://www.travelpress.com/aat-kings-program-highlights-australia-aboriginal-culture/",
-    sourceLabel: "Photo credit: Tourism NSW"
-  },
-  Paris: {
-    country: "France", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Tour_Eiffel_Wikimedia_Commons_(cropped).jpg?width=1000",
-    alt: "Eiffel Tower in Paris", title: "Parisian urban heritage",
-    description: "Explore the city of boulevards, neighbourhood cafés, museums and the Eiffel Tower, a landmark from the 1889 World's Fair.",
-    source: "https://commons.wikimedia.org/wiki/File:Tour_Eiffel_Wikimedia_Commons_(cropped).jpg", sourceLabel: "Benh LIEU SONG · Public domain"
-  },
-  Berlin: {
-    country: "Germany", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Brandenburger_Tor_abends.jpg?width=1000",
-    alt: "Brandenburg Gate in Berlin at dusk", title: "Berlin's layered history",
-    description: "The Brandenburg Gate stands at the heart of a city shaped by Prussian history, division, reunification and contemporary creative life.",
-    source: "https://commons.wikimedia.org/wiki/File:Brandenburger_Tor_abends.jpg", sourceLabel: "Thomas Wolf · CC BY-SA 3.0"
-  },
-  Bangkok: {
-    country: "Thailand", image: "https://commons.wikimedia.org/wiki/Special:FilePath/เจดีย์ประธานทรงปรางค์วัดอรุณ2.jpg?width=1000",
-    alt: "Wat Arun temple in Bangkok", title: "Riverside temple traditions",
-    description: "Wat Arun's decorated prang rises beside the Chao Phraya River, reflecting Thailand's Buddhist artistic and architectural heritage.",
-    source: "https://commons.wikimedia.org/wiki/File:เจดีย์ประธานทรงปรางค์วัดอรุณ2.jpg", sourceLabel: "Mastertongapollo · CC BY-SA 4.0"
-  },
-  Beijing: {
-    country: "China", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Temple_of_Heaven_20160323_01.jpg?width=1000",
-    alt: "Temple of Heaven in Beijing", title: "Imperial Beijing",
-    description: "The Temple of Heaven's ceremonial architecture and landscaped grounds connect the city to centuries of Chinese imperial ritual and craftsmanship.",
-    source: "https://commons.wikimedia.org/wiki/File:Temple_of_Heaven_20160323_01.jpg", sourceLabel: "Shujianyang · CC BY-SA 4.0"
-  },
-  "Buenos Aires": {
-    country: "Argentina", image: "https://mintropolis.io/assets/cities/buenos-aires-v1.jpg",
-    alt: "Obelisk of Buenos Aires at night", title: "Buenos Aires city life",
-    description: "The Obelisk anchors a city known for tango, grand avenues, theatres, football culture and a strong café tradition.",
-    source: "https://commons.wikimedia.org/wiki/File:Buenos_Aires_(20234294752).jpg", sourceLabel: "Rodrigo Paredes · CC BY 2.0"
-  },
-  Cairo: {
-    country: "Egypt", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Cairo_Tower_(14795997855).jpg?width=1000",
-    alt: "Cairo Tower above the city", title: "Cairo across eras",
-    description: "Cairo brings together historic Islamic architecture, lively markets, contemporary neighbourhoods and landmarks along the Nile.",
-    source: "https://commons.wikimedia.org/wiki/File:Cairo_Tower_(14795997855).jpg", sourceLabel: "Jorge Láscar · CC BY 2.0"
-  },
-  "Cape Town": {
-    country: "South Africa", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Table_Mountain_DanieVDM.jpg?width=1000",
-    alt: "Table Mountain overlooking Cape Town", title: "Cape Town's natural landmark",
-    description: "Table Mountain frames a city shaped by diverse communities, coastal landscapes, layered histories and a vibrant arts and food scene.",
-    source: "https://commons.wikimedia.org/wiki/File:Table_Mountain_DanieVDM.jpg", sourceLabel: "Danie van der Merwe · CC BY 2.0"
-  },
-  Istanbul: {
-    country: "Türkiye", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Hagia_Sophia_(228968325).jpeg?width=1000",
-    alt: "Hagia Sophia in Istanbul", title: "A city between continents",
-    description: "Hagia Sophia reflects Istanbul's Byzantine and Ottoman histories, while the city's markets, ferries and neighbourhoods connect Europe and Asia.",
-    source: "https://commons.wikimedia.org/wiki/File:Hagia_Sophia_(228968325).jpeg", sourceLabel: "Adli Wahid · CC BY-SA 3.0"
-  },
-  Lisbon: {
-    country: "Portugal", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Belém_Tower_in_Lisbon,_Portugal.jpg?width=1000",
-    alt: "Belém Tower in Lisbon", title: "Lisbon's maritime heritage",
-    description: "Belém Tower recalls Portugal's seafaring history; tiled façades, hilltop streets and fado music are part of the city's living identity.",
-    source: "https://commons.wikimedia.org/wiki/File:Bel%C3%A9m_Tower_in_Lisbon,_Portugal.jpg", sourceLabel: "Lisbon Photoshoots · CC BY-SA 4.0"
-  },
-  Melbourne: {
-    country: "Australia", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Flinders_Station_and_trams.jpg?width=1000",
-    alt: "Flinders Street Station and trams in Melbourne", title: "Melbourne's laneways and trams",
-    description: "The city's tram network, historic Flinders Street Station, laneway art and café culture shape everyday Melbourne life.",
-    source: "https://commons.wikimedia.org/wiki/File:Flinders_Station_and_trams.jpg", sourceLabel: "Philip Mallis · CC BY-SA 3.0"
-  },
-  "Mexico City": {
-    country: "Mexico", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Bellas_Artes_01.jpg?width=1000",
-    alt: "Palacio de Bellas Artes in Mexico City", title: "Art and tradition in Mexico City",
-    description: "Palacio de Bellas Artes is a landmark for Mexican music, dance, visual arts and the city's rich architectural story.",
-    source: "https://commons.wikimedia.org/wiki/File:Bellas_Artes_01.jpg", sourceLabel: "Xavier Quetzalcoatl Contreras Castillo · CC BY-SA 3.0"
-  },
-  Mumbai: {
-    country: "India", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Gateway_Of_India.JPG?width=1000",
-    alt: "Gateway of India in Mumbai", title: "Mumbai's harbour city",
-    description: "The Gateway of India looks over Mumbai's waterfront, a city known for many languages, film, festivals, markets and diverse food traditions.",
-    source: "https://commons.wikimedia.org/wiki/File:Gateway_Of_India.JPG", sourceLabel: "Sujit Kumar · CC BY-SA 4.0"
-  },
-  Nairobi: {
-    country: "Kenya", image: "https://commons.wikimedia.org/wiki/Special:FilePath/KICC_nairobi_kenya.jpg?width=1000",
-    alt: "Kenyatta International Convention Centre in Nairobi", title: "Nairobi's urban rhythm",
-    description: "Nairobi is a major East African hub where contemporary city life, creative communities and the region's varied cultural traditions meet.",
-    source: "https://commons.wikimedia.org/wiki/File:KICC_nairobi_kenya.jpg", sourceLabel: "Original uploader Mkimemia · CC BY-SA 3.0"
-  },
-  "São Paulo": {
-    country: "Brazil", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Catedral_da_Sé_em_São_Paulo.jpg?width=1000",
-    alt: "São Paulo Cathedral at Praça da Sé", title: "São Paulo's cultural mosaic",
-    description: "The city centre reflects São Paulo's many communities, with architecture, music, food and neighbourhood traditions from around the world.",
-    source: "https://commons.wikimedia.org/wiki/File:Catedral_da_S%C3%A9_em_S%C3%A3o_Paulo.jpg", sourceLabel: "Wilfredor · CC0"
-  },
-  Taipei: {
-    country: "Taiwan", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Taipei_101_in_2019.jpg?width=1000",
-    alt: "Taipei 101 tower in Taiwan", title: "Taipei's old and new",
-    description: "Taipei pairs contemporary landmarks with night markets, temples, tea culture and lively neighbourhood streets.",
-    source: "https://commons.wikimedia.org/wiki/File:Taipei_101_in_2019.jpg", sourceLabel: "James Tang · CC BY-SA 4.0"
-  },
-  Toronto: {
-    country: "Canada", image: "https://commons.wikimedia.org/wiki/Special:FilePath/CN_Tower.jpg?width=1000",
-    alt: "CN Tower in Toronto", title: "Toronto's neighbourhood cultures",
-    description: "Toronto's skyline sits above neighbourhoods shaped by Indigenous histories and generations of migration, languages, food and arts.",
-    source: "https://commons.wikimedia.org/wiki/File:CN_Tower.jpg", sourceLabel: "Local hero · Public domain"
-  },
-  Oslo: {
-    country: "Norway", image: "https://commons.wikimedia.org/wiki/Special:FilePath/The_Oslo_Opera_House_(Operahuset)_(29253178463).jpg?width=1000",
-    alt: "Oslo Opera House beside the Oslofjord", title: "Oslo's fjord and opera house",
-    description: "The waterfront Opera House is a modern cultural landmark where visitors can walk across the roof and look out over the Oslofjord.",
-    source: "https://commons.wikimedia.org/wiki/File:The_Oslo_Opera_House_(Operahuset)_(29253178463).jpg", sourceLabel: "Jorge Láscar · CC BY 2.0"
-  },
-  Marrakech: {
-    country: "Morocco", image: "https://commons.wikimedia.org/wiki/Special:FilePath/Fnar_and_Atlas_mountains.jpg?width=1000",
-    alt: "Jemaa el-Fnaa square with the Atlas Mountains beyond Marrakech", title: "Marrakech's living medina",
-    description: "Jemaa el-Fnaa is a historic public square known for food stalls, storytellers, crafts and the daily life of the medina.",
-    source: "https://commons.wikimedia.org/wiki/File:Fnar_and_Atlas_mountains.jpg", sourceLabel: "Elgaard · CC BY-SA 4.0"
-  },
-};
 
 const categoryIcons: Record<string, typeof Package> = {
   electronics: Laptop,
@@ -377,6 +195,19 @@ function formatDateTime(value: string) {
   }).format(date);
 }
 
+function normalizeSearchText(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase()
+    .trim();
+}
+
+function itemTimestamp(item: Item) {
+  const timestamp = Date.parse(item.occurred_at ?? item.created_at);
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
 type DemoUser = CurrentUser;
 
 const DEMO_ITEMS_KEY = "findit_demo_items";
@@ -440,9 +271,8 @@ export default function App() {
   useEffect(() => { localStorage.setItem("findit_profile_country", country); }, [country]);
   const [showResultsFilters, setShowResultsFilters] = useState(false);
   const [pickedRange, setPickedRange] = useState<DateRangeValue>({});
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "relevance">("newest");
   const [heroImageIndex, setHeroImageIndex] = useState(0);
-  const [networkCategory, setNetworkCategory] = useState("All");
-  const [activeHotspot, setActiveHotspot] = useState("Seoul");
   const HERO_IMAGES = [
   "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=1600&q=75",
   "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=1600&q=75",
@@ -453,6 +283,7 @@ export default function App() {
 
   async function loadItems() {
     setLoading(true);
+    setError("");
     try {
       if (isSupabaseConfigured) {
         const rows = await listBackendItems();
@@ -594,15 +425,15 @@ const activeItems = useMemo(
 );
 
 const filteredItems = useMemo(() => {
-  const term = search.trim().toLowerCase();
+  const term = normalizeSearchText(search);
 
-  return activeItems.filter((item) => {
+  const matching = activeItems.filter((item) => {
     const typeMatches =
       filter === "all" || item.item_type === filter;
 
     const countryMatches =
       country === "All countries" ||
-      (item.country ?? "South Korea") === country;
+      normalizeSearchText(item.country ?? "South Korea") === normalizeSearchText(country);
 
     const itemTime = Date.parse(item.occurred_at ?? item.created_at);
     const itemDate = Number.isFinite(itemTime) ? new Date(itemTime) : null;
@@ -616,10 +447,11 @@ const filteredItems = useMemo(() => {
         item.title,
         item.category,
         item.campus,
+        item.country ?? "",
         item.location,
         item.description
       ].some((value) =>
-        value.toLowerCase().includes(term)
+        normalizeSearchText(value).includes(term)
       );
 
     return (
@@ -629,7 +461,38 @@ const filteredItems = useMemo(() => {
       textMatches
     );
   });
-}, [activeItems, filter, country, search, pickedRange]);
+
+  const relevance = (item: Item) => {
+    if (!term) return 0;
+    const title = normalizeSearchText(item.title);
+    const location = normalizeSearchText(item.location);
+    const category = normalizeSearchText(item.category);
+    if (title === term) return 5;
+    if (title.startsWith(term)) return 4;
+    if (title.includes(term)) return 3;
+    if (category.includes(term)) return 2;
+    if (location.includes(term) || normalizeSearchText(item.campus).includes(term)) return 1;
+    if (normalizeSearchText(item.description).includes(term)) return 0.5;
+    return 0;
+  };
+
+  return [...matching].sort((a, b) => {
+    if (sortOrder === "relevance" && term) {
+      const relevanceDifference = relevance(b) - relevance(a);
+      if (relevanceDifference) return relevanceDifference;
+    }
+    const timeDifference = itemTimestamp(b) - itemTimestamp(a);
+    return sortOrder === "oldest" ? -timeDifference : timeDifference;
+  });
+}, [activeItems, filter, country, search, pickedRange, sortOrder]);
+
+function resetReportFilters() {
+  setFilter("found");
+  setCountry("South Korea");
+  setSearch("");
+  setPickedRange({});
+  setSortOrder("newest");
+}
 
 const lostCount = activeItems.filter(
   (item) => item.item_type === "lost"
@@ -847,33 +710,36 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
   function showMatches(item: Item) {
     const oppositeType: ItemType = item.item_type === "lost" ? "found" : "lost";
-    const sourceText = `${item.title} ${item.description} ${item.location}`.toLowerCase();
-    const sourceWords = new Set(sourceText.split(/[^a-z0-9]+/).filter((word) => word.length > 2));
+    const ignoredWords = new Set(["the", "and", "for", "with", "near", "from", "was", "were", "this", "that", "have", "has", "its", "item", "found", "lost"]);
+    const wordsIn = (value: string) => new Set(value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2 && !ignoredWords.has(word)));
+    const sourceWords = wordsIn(`${item.title} ${item.description}`);
+    const sourceLocationWords = wordsIn(item.location);
     const ranked: Match[] = activeItems
       .filter((candidate) => candidate.id !== item.id && candidate.item_type === oppositeType)
       .map((candidate) => {
-        const candidateText = `${candidate.title} ${candidate.description} ${candidate.location}`.toLowerCase();
-        const candidateWords = candidateText.split(/[^a-z0-9]+/).filter((word) => word.length > 2);
-        const sharedWords = candidateWords.filter((word) => sourceWords.has(word));
+        const candidateWords = wordsIn(`${candidate.title} ${candidate.description}`);
+        const sharedWords = [...candidateWords].filter((word) => sourceWords.has(word));
         const reasons: string[] = [];
         let score = 0;
         if (candidate.category.toLowerCase() === item.category.toLowerCase()) {
-          score += 25;
+          score += 30;
           reasons.push("Same category");
         }
-        if (sharedWords.length) {
-          score += Math.min(45, sharedWords.length * 15);
-          reasons.push("Similar item description");
+        if (sharedWords.length && sourceWords.size && candidateWords.size) {
+          const overlap = sharedWords.length / (sourceWords.size + candidateWords.size - sharedWords.length);
+          score += Math.round(overlap * 40);
+          reasons.push(sharedWords.length === 1 ? `Shared detail: ${sharedWords[0]}` : `${sharedWords.length} shared description details`);
         }
         if (candidate.campus.toLowerCase() === item.campus.toLowerCase()) {
-          score += 20;
+          score += 15;
           reasons.push("Same campus");
         }
-        const sourceLocation = item.location.toLowerCase();
-        const candidateLocation = candidate.location.toLowerCase();
-        if (sourceLocation === candidateLocation || sourceLocation.includes(candidateLocation) || candidateLocation.includes(sourceLocation)) {
-          score += 10;
-          reasons.push("Similar location");
+        const candidateLocationWords = wordsIn(candidate.location);
+        const sharedLocationWords = [...candidateLocationWords].filter((word) => sourceLocationWords.has(word));
+        if (item.location.trim() && candidate.location.trim() && (item.location.toLowerCase() === candidate.location.toLowerCase() || sharedLocationWords.length > 0)) {
+          const locationOverlap = sharedLocationWords.length / Math.max(sourceLocationWords.size, candidateLocationWords.size, 1);
+          score += Math.max(4, Math.round(locationOverlap * 10));
+          reasons.push("Nearby or similar location");
         }
         if (item.country && candidate.country && item.country === candidate.country) {
           score += 5;
@@ -1106,9 +972,9 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           )}
           <div className="section-heading">
             <div>
-              <div className="eyebrow">SEARCH THE FOUND ITEMS</div>
-              <h2>Found items you may be looking for</h2>
-              <p>Search sample and locally saved reports. Match suggestions are based on text and category, not a live AI service.</p>
+              <div className="eyebrow">SEARCH COMMUNITY REPORTS</div>
+              <h2>{filter === "lost" ? "Lost items people are searching for" : filter === "all" ? "Recent lost and found reports" : "Found items you may be looking for"}</h2>
+              <p>{isSupabaseConfigured ? "Browse shared campus reports and compare possible matches. Suggestions use report text and categories." : "Search sample and locally saved reports. Suggestions use report text and categories, not a live AI service."}</p>
             </div>
             
           </div>
@@ -1132,9 +998,29 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search items, places..." />
               <span className="search-shortcut"><Filter size={13} /></span>
             </label>
+            <button className="refresh-reports-button" type="button" onClick={() => void loadItems()} disabled={loading} aria-label="Refresh reports">
+              <RefreshCw size={15} className={loading ? "refresh-icon spinning" : "refresh-icon"} />
+              <span>{loading ? "Refreshing" : "Refresh"}</span>
+            </button>
           </div>
 
-          {error && <div className="alert alert-error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
+          <div className="results-summary" aria-live="polite">
+            <span>{loading ? "Loading reports…" : `Showing ${filteredItems.length} of ${activeItems.length} active reports`}</span>
+            <div className="results-summary-actions">
+              <label className="sort-control">Sort by
+                <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "newest" | "oldest" | "relevance")} aria-label="Sort reports">
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="relevance" disabled={!search.trim()}>Best match</option>
+                </select>
+              </label>
+              {(search || filter !== "found" || country !== "South Korea" || pickedRange.from || pickedRange.to) && (
+                <button className="clear-filters-button" type="button" onClick={resetReportFilters}>Reset filters</button>
+              )}
+            </div>
+          </div>
+
+          {error && <div className="alert alert-error" role="alert"><span>{error}</span><div className="alert-actions"><button type="button" onClick={() => void loadItems()} disabled={loading}>Try again</button><button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div></div>}
           {notice && <div className="alert alert-success" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={16} /></button></div>}
 
           {loading ? (
@@ -1144,6 +1030,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
               <span className="empty-icon"><Compass size={26} /></span>
               <strong>{items.length === 0 ? "Your campus board is ready." : "No reports found."}</strong>
               <p>{items.length === 0 ? "Be the first to post a lost or found item." : "Try another search or filter."}</p>
+              {items.length > 0 && <button className="empty-reset-button" type="button" onClick={resetReportFilters}>Clear search and filters</button>}
               
             </div>
           ) : (
@@ -1208,141 +1095,47 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           </div>
         </section>
 
-        <section className="global-network" id="organizations">
-          <div className="global-network-inner">
-            <div className="global-network-heading">
+        <section className="community-overview" id="organizations" aria-labelledby="community-overview-title">
+          <div className="community-overview-inner">
+            <div className="community-overview-heading">
               <div>
-                <span className="eyebrow"><Globe2 size={14}/> FINDIT AI · GLOBAL NETWORK</span>
-                <h2>Lost somewhere.<br/><span>Found anywhere.</span></h2>
-                <p>One discovery network for the things, vehicles and companions people are searching for — across campuses, cities and travel hubs.</p>
+                <span className="eyebrow"><Globe2 size={14} /> YOUR COMMUNITY BOARD</span>
+                <h2 id="community-overview-title">Real reports. Useful next steps.</h2>
+                <p>Everything here comes from the active reports on this board. Browse the latest posts, then compare a possible match before arranging a handover.</p>
               </div>
-              <div className="network-orbit"><Globe2 size={72}/><span className="orbit-pin pin-one"><MapPin size={16}/></span><span className="orbit-pin pin-two"><MapPin size={16}/></span><span className="orbit-pin pin-three"><MapPin size={16}/></span></div>
-            </div>
-            <div className="network-stats">
-              <div><strong>01</strong><span>One connected platform</span></div>
-              <div><strong>06</strong><span>Discovery categories</span></div>
-              <div><strong>Worldwide</strong><span>Designed to scale across borders</span></div>
-            </div>
-            <div className="network-section-title"><div><span className="eyebrow">DISCOVER BY CATEGORY</span><h3>More than everyday lost items.</h3></div><span className="demo-label">CONCEPT SHOWCASE</span></div>
-            <div className="network-map-heading"><div><span className="eyebrow">WORLDWIDE HOTSPOTS</span><h3>See where discoveries happen.</h3><p>Explore 26 illustrative city hotspots across 24 countries, each paired with a local cultural photo story.</p></div><span className="demo-label">ILLUSTRATIVE MAP · NOT LIVE ACTIVITY</span></div>
-            <div className="network-map-layout">
-              <div className="world-map-panel">
-                <div className="world-map-topline"><span><span className="map-live-dot"/> GLOBAL DISCOVERY MAP</span><small>26 city hotspots · Approximate locations</small></div>
-                <div className="world-map-canvas">
-                  <img className="world-map-image" src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/51/BlankMap-Equirectangular.svg/960px-BlankMap-Equirectangular.svg.png" alt="Accurate equirectangular world map with country borders" loading="lazy"
-decoding="async"/>
-                  {([
-                    {city:"Vancouver",lat:49.2827,lon:-123.1207,count:"18"},
-                    {city:"New York",lat:40.7128,lon:-74.0060,count:"42"},
-                    {city:"London",lat:51.5074,lon:-0.1278,count:"36"},
-                    {city:"Dubai",lat:25.2048,lon:55.2708,count:"21"},
-                    {city:"Seoul",lat:37.5665,lon:126.9780,count:"57"},
-                    {city:"Tokyo",lat:35.6762,lon:139.6503,count:"49"},
-                    {city:"Singapore",lat:1.3521,lon:103.8198,count:"28"},
-                    {city:"Sydney",lat:-33.8688,lon:151.2093,count:"16"},
-                    {city:"Paris",lat:48.8566,lon:2.3522,count:"31"},
-                    {city:"Berlin",lat:52.5200,lon:13.4050,count:"24"},
-                    {city:"Bangkok",lat:13.7563,lon:100.5018,count:"33"},
-                    {city:"Beijing",lat:39.9042,lon:116.4074,count:"29"},
-                    {city:"Buenos Aires",lat:-34.6037,lon:-58.3816,count:"19"},
-                    {city:"Cairo",lat:30.0444,lon:31.2357,count:"26"},
-                    {city:"Cape Town",lat:-33.9249,lon:18.4241,count:"17"},
-                    {city:"Istanbul",lat:41.0082,lon:28.9784,count:"35"},
-                    {city:"Lisbon",lat:38.7223,lon:-9.1393,count:"22"},
-                    {city:"Melbourne",lat:-37.8136,lon:144.9631,count:"21"},
-                    {city:"Mexico City",lat:19.4326,lon:-99.1332,count:"38"},
-                    {city:"Mumbai",lat:19.0760,lon:72.8777,count:"32"},
-                    {city:"Nairobi",lat:-1.2921,lon:36.8219,count:"18"},
-                    {city:"São Paulo",lat:-23.5505,lon:-46.6333,count:"41"},
-                    {city:"Taipei",lat:25.0330,lon:121.5654,count:"27"},
-                    {city:"Toronto",lat:43.6532,lon:-79.3832,count:"30"},
-                    {city:"Oslo",lat:59.9139,lon:10.7522,count:"23"},
-                    {city:"Marrakech",lat:31.6295,lon:-7.9811,count:"20"}
-                  ] as const).map((spot)=><button key={spot.city} className={activeHotspot===spot.city?"map-hotspot active":"map-hotspot"} style={{left:((spot.lon+180)/360*100)+"%",top:((90-spot.lat)/180*100)+"%"}} onClick={()=>setActiveHotspot(spot.city)} aria-label={"Select "+spot.city+" hotspot"}><span className="hotspot-pulse"/><span className="hotspot-count">{spot.count}</span></button>)}
-                  <div className="map-legend"><span><i/> Discovery hotspot</span><span>Numbers are demo counts</span></div>
-                </div>
+              <div className="community-overview-count" aria-live="polite">
+                <strong>{loading ? "—" : activeItems.length}</strong>
+                <span>{loading ? "Loading reports" : activeItems.length === 1 ? "active report" : "active reports"}</span>
               </div>
-              <aside className="hotspot-sidebar">
-                <span className="eyebrow">FEATURED HOTSPOT</span>
-                <h4>{activeHotspot}</h4>
-                <p>Illustrative community activity around a major city and travel hub.</p>
-                <div className="hotspot-metrics"><strong>{({"Vancouver":"18","New York":"42","London":"36","Dubai":"21","Seoul":"57","Tokyo":"49","Singapore":"28","Sydney":"16","Paris":"31","Berlin":"24","Bangkok":"33","Beijing":"29","Buenos Aires":"19","Cairo":"26","Cape Town":"17","Istanbul":"35","Lisbon":"22","Melbourne":"21","Mexico City":"38","Mumbai":"32","Nairobi":"18","São Paulo":"41","Taipei":"27","Toronto":"30","Oslo":"23","Marrakech":"20"} as Record<string,string>)[activeHotspot]}</strong><span>sample reports</span></div>
-                <div className="hotspot-culture">
-                  <img src={hotspotCulture[activeHotspot].image} alt={hotspotCulture[activeHotspot].alt} loading="lazy"/>
-                  <div className="hotspot-culture-copy">
-                    <span>{hotspotCulture[activeHotspot].country} · LOCAL CULTURE</span>
-                    <h5>{hotspotCulture[activeHotspot].title}</h5>
-                    <p>{hotspotCulture[activeHotspot].description}</p>
-                    <a href={hotspotCulture[activeHotspot].source} target="_blank" rel="noreferrer">Photo & story: {hotspotCulture[activeHotspot].sourceLabel} ↗</a>
-                  </div>
+            </div>
+            <div className="community-overview-stats">
+              <div><span className="overview-stat-icon lost"><Search size={17} /></span><strong>{loading ? "—" : lostCount}</strong><span>People looking for lost items</span></div>
+              <div><span className="overview-stat-icon found"><Check size={17} /></span><strong>{loading ? "—" : foundCount}</strong><span>Items reported as found</span></div>
+              <div><span className="overview-stat-icon safe"><ShieldCheck size={17} /></span><strong>Private</strong><span>Contact details stay protected</span></div>
+            </div>
+            <div className="community-overview-latest">
+              <div className="overview-section-title">
+                <div><span className="eyebrow">LATEST FROM THE BOARD</span><h3>Start with what people have reported.</h3></div>
+                <button type="button" className="overview-link" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>Browse all reports <ArrowRight size={15} /></button>
+              </div>
+              {loading ? (
+                <p className="overview-empty">Loading the latest community reports…</p>
+              ) : activeItems.length === 0 ? (
+                <div className="overview-empty"><strong>No active reports yet.</strong><span>Post the first one to get your community board started.</span></div>
+              ) : (
+                <div className="overview-report-list">
+                  {[...activeItems].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 3).map((item) => (
+                    <article className="overview-report" key={item.id}>
+                      <span className={item.item_type === "lost" ? "overview-report-type is-lost" : "overview-report-type is-found"}>{item.item_type === "lost" ? "Lost" : "Found"}</span>
+                      <div><strong>{item.title}</strong><span>{item.campus} · {item.location}</span></div>
+                      <time dateTime={item.occurred_at ?? item.created_at}>{formatDate(item.occurred_at ?? item.created_at)}</time>
+                      <button type="button" onClick={() => { setFilter("all"); setCountry("All countries"); setPickedRange({}); setSearch(item.title); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>View report</button>
+                    </article>
+                  ))}
                 </div>
-                <div className="hotspot-item-preview"><span className="eyebrow">ITEMS ON THIS MAP AREA</span>
-                  {(({
-                    "Seoul":[["Black leather wallet","Found"],["Wireless earbuds","Lost"],["Student backpack","Found"]],
-                    "Tokyo":[["Blue cabin suitcase","Found"],["Camera case","Lost"],["Travel passport holder","Lost"]],
-                    "London":[["Silver wristwatch","Found"],["Laptop sleeve","Lost"],["House keys","Found"]],
-                    "New York":[["Smartphone","Lost"],["Gym duffel bag","Found"],["Bicycle","Lost"]],
-                    "Dubai":[["Gold bracelet","Found"],["Carry-on luggage","Lost"],["Car key fob","Lost"]],
-                    "Singapore":[["Tablet","Found"],["Blue umbrella","Lost"],["Transit card holder","Found"]],
-                    "Vancouver":[["Golden retriever","Lost"],["Mountain bike","Found"],["Red scarf","Lost"]],
-                    "Sydney":[["Surfboard","Lost"],["Sunglasses","Found"],["Camera","Lost"]],
-                    "Paris":[["Leather handbag","Found"],["Metro pass holder","Lost"],["Camera lens","Lost"]],
-                    "Berlin":[["Bicycle helmet","Lost"],["Canvas tote bag","Found"],["Wireless headphones","Lost"]],
-                    "Bangkok":[["Phone pouch","Found"],["Temple-visit day bag","Lost"],["Motorbike key","Lost"]],
-                    "Beijing":[["Glasses case","Lost"],["Travel wallet","Found"],["Camera strap","Lost"]],
-                    "Buenos Aires":[["Football scarf","Lost"],["Leather card holder","Found"],["Earbuds","Lost"]],
-                    "Cairo":[["Backpack","Lost"],["Silver ring","Found"],["Phone charger","Lost"]],
-                    "Cape Town":[["Hiking daypack","Lost"],["Water bottle","Found"],["Sunglasses","Lost"]],
-                    "Istanbul":[["Shopping bag","Lost"],["Scarf","Found"],["Travel document wallet","Lost"]],
-                    "Lisbon":[["Compact camera","Lost"],["Blue backpack","Found"],["Transit card","Lost"]],
-                    "Melbourne":[["Tram card holder","Lost"],["Laptop sleeve","Found"],["Bike light","Lost"]],
-                    "Mexico City":[["Art notebook","Lost"],["Wallet","Found"],["Phone case","Lost"]],
-                    "Mumbai":[["Umbrella","Lost"],["Lunch bag","Found"],["Earphones","Lost"]],
-                    "Nairobi":[["Laptop bag","Lost"],["Water flask","Found"],["Travel pouch","Lost"]],
-                    "São Paulo":[["Backpack","Lost"],["Sports cap","Found"],["Key ring","Lost"]],
-                    "Taipei":[["Transit card case","Lost"],["Camera","Found"],["Umbrella","Lost"]],
-                    "Toronto":[["Winter gloves","Lost"],["Lunch container","Found"],["Headphones","Lost"]],
-                    "Oslo":[["Wool hat","Lost"],["Reusable bottle","Found"],["Gloves","Lost"]],
-                    "Marrakech":[["Leather satchel","Lost"],["Sunglasses","Found"],["Phone charger","Lost"]]
-                  } as Record<string,string[][]>)[activeHotspot]||[]).map(([name,status])=><div className="hotspot-item-row" key={name}><span className="hotspot-item-dot"/><span>{name}</span><b className={status==="Lost"?"is-lost":"is-found"}>{status}</b></div>)}
-                </div>
-                <div className="hotspot-city-list">{(["Seoul","Tokyo","London","New York","Dubai","Singapore","Vancouver","Sydney","Paris","Berlin","Bangkok","Beijing","Buenos Aires","Cairo","Cape Town","Istanbul","Lisbon","Melbourne","Mexico City","Mumbai","Nairobi","São Paulo","Taipei","Toronto","Oslo","Marrakech"] as const).map((city)=><button key={city} className={activeHotspot===city?"selected":""} onClick={()=>setActiveHotspot(city)}><MapPin size={14}/>{city}<span>Explore</span></button>)}</div>
-                <small className="hotspot-disclaimer">Concept data only. These are not verified reports or real-time statistics.</small>
-              </aside>
+              )}
             </div>
-            <div className="network-category-grid">
-              <button className={networkCategory==="All"?"network-category active":"network-category"} onClick={()=>setNetworkCategory("All")}><span className="network-category-icon"><Compass/></span><strong>All discoveries</strong><small>Explore every category</small></button>
-              <button className={networkCategory==="Personal items"?"network-category active":"network-category"} onClick={()=>setNetworkCategory("Personal items")}><span className="network-category-icon"><Wallet/></span><strong>Personal items</strong><small>Phones, wallets, keys</small></button>
-              <button className={networkCategory==="Travel"?"network-category active":"network-category"} onClick={()=>setNetworkCategory("Travel")}><span className="network-category-icon"><Plane/></span><strong>Travel & luggage</strong><small>Bags and travel gear</small></button>
-              <button className={networkCategory==="Vehicles"?"network-category active":"network-category"} onClick={()=>setNetworkCategory("Vehicles")}><span className="network-category-icon"><CarFront/></span><strong>Vehicles</strong><small>Cars, bikes, scooters</small></button>
-              <button className={networkCategory==="Valuables"?"network-category active":"network-category"} onClick={()=>setNetworkCategory("Valuables")}><span className="network-category-icon"><Watch/></span><strong>Valuables</strong><small>Watches and jewelry</small></button>
-              <button className={networkCategory==="Pets"?"network-category active":"network-category"} onClick={()=>setNetworkCategory("Pets")}><span className="network-category-icon"><PawPrint/></span><strong>Pets</strong><small>Lost and found animals</small></button>
-            </div>
-            <div className="network-section-title network-listing-title"><div><span className="eyebrow">GLOBAL DISCOVERY PREVIEW</span><h3>{networkCategory==="All"?"Explore what people may be searching for.":networkCategory+" discovery"}</h3><p>Illustrative sample listings to demonstrate the future global experience.</p></div><span className="demo-label">DEMO DATA · NOT LIVE REPORTS</span></div>
-            <div className="network-listing-grid">
-              {( [
-                {category:"Personal items",title:"Black leather wallet",place:"Seoul, South Korea",status:"Found",image:"photo-1627123424574-724758594e93"},
-                {category:"Travel",title:"Blue cabin suitcase",place:"Tokyo, Japan",status:"Found",image:"photo-1565026057447-bc90a3dceb87"},
-                {category:"Vehicles",title:"White city bicycle",place:"Amsterdam, Netherlands",status:"Lost",image:"photo-1485965120184-e220f721d03e"},
-                {category:"Valuables",title:"Silver wristwatch",place:"London, United Kingdom",status:"Found",image:"photo-1523275335684-37898b6baf30"},
-                {category:"Pets",title:"Golden retriever",place:"Vancouver, Canada",status:"Lost",image:"photo-1552053831-71594a27632d"},
-                {category:"Vehicles",title:"Blue compact car",place:"Los Angeles, United States",status:"Lost",image:"photo-1492144534655-ae79c964c9d7"}
-              ] as const).filter((item)=>networkCategory==="All"||item.category===networkCategory).map((item)=>(
-                <article className="network-listing-card" key={item.title}>
-                  <div className="network-listing-image"><img src={`https://images.unsplash.com/${item.image}?auto=format&fit=crop&w=800&q=82`} alt={item.title}/><span className={item.status==="Lost"?"network-status lost":"network-status"}>{item.status}</span><span className="network-demo-stamp">DEMO</span></div>
-                  <div className="network-listing-copy"><span>{item.category}</span><h4>{item.title}</h4><p><MapPin size={14}/>{item.place}</p></div>
-                </article>
-              ))}
-            </div>
-            <div className="network-safety-note"><ShieldCheck size={19}/><p><strong>Safety comes first.</strong> Public previews never expose private contact details or precise locations. Vehicle recovery and pet reunification should involve verified owners and appropriate local authorities.</p></div>
-            <div className="network-org-heading"><span className="eyebrow">BUILT FOR COMMUNITIES & ORGANIZATIONS</span><h3>Connect the places where things get lost.</h3><p>FindIt AI can support different types of organizations as the network grows.</p></div>
-            <div className="network-org-grid">
-              <div><GraduationCap/><strong>Universities</strong><span>Campus offices, libraries and student services</span></div>
-              <div><Plane/><strong>Airports & travel</strong><span>Terminals, airlines and transport hubs</span></div>
-              <div><Building2/><strong>Venues & retail</strong><span>Malls, hotels, events and public spaces</span></div>
-              <div><ShieldCheck/><strong>Verified authorities</strong><span>Safe referral pathways for sensitive cases</span></div>
-            </div>
-            <div className="network-bottom-cta"><div><span className="eyebrow">START WITH YOUR COMMUNITY</span><h3>Every successful reunion starts with a report.</h3><p>Search existing reports or contribute a lost or found item to your community.</p></div><button className="button button-primary" onClick={()=>document.getElementById("community-board")?.scrollIntoView({behavior:"smooth"})}>Explore item reports <ArrowRight size={17}/></button></div>
+            <div className="community-safety-note"><ShieldCheck size={20} /><p><strong>Meet safely.</strong> Treat match suggestions as clues, verify a distinctive detail privately, and choose a public handover place. Never post passwords, full ID numbers or other sensitive details.</p></div>
           </div>
         </section>
 

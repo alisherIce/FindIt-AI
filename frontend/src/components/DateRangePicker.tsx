@@ -68,25 +68,27 @@ export default function DateRangePicker({ value, onChange }: Props) {
 
   return (
     <div className="findit-date-picker" ref={rootRef}>
-      <button
-        type="button"
-        className={`findit-date-trigger ${value.from ? "has-value" : ""}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <CalendarDays size={16} aria-hidden="true" />
-        <span>{label}</span>
+      <div className={`findit-date-control ${value.from ? "has-value" : ""}`}>
+        <button
+          type="button"
+          className="findit-date-trigger"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <CalendarDays size={16} aria-hidden="true" />
+          <span>{label}</span>
+          <ChevronDown size={15} className="findit-date-chevron" aria-hidden="true" />
+        </button>
         {value.from && (
-          <span
+          <button
+            type="button"
             className="findit-date-clear"
-            role="button"
             aria-label="Clear date range"
-            onClick={(event) => { event.stopPropagation(); onChange({}); }}
-          ><X size={14} /></span>
+            onClick={() => onChange({})}
+          ><X size={14} /></button>
         )}
-        <ChevronDown size={15} className="findit-date-chevron" aria-hidden="true" />
-      </button>
+      </div>
 
       {open && (
         <div className="findit-calendar-popover" role="dialog" aria-label="Choose date range">
@@ -118,6 +120,8 @@ export default function DateRangePicker({ value, onChange }: Props) {
                     isEnd && "range-end"
                   ].filter(Boolean).join(" ")}
                   aria-pressed={isStart || isEnd}
+                  aria-label={`${new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(day)}${!inMonth ? ", outside current month" : ""}`}
+                  aria-current={isToday ? "date" : undefined}
                   onClick={() => selectDate(day)}
                 >{day.getDate()}</button>
               );
