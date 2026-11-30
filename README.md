@@ -22,6 +22,10 @@ https://alisherice.github.io/FindIt-AI/
 - Private in-app contact requests with the inbox refreshing while the page is open.
 - A local-only demo mode remains available as a fallback.
 
+## Languages and accessibility
+
+The interface can be switched between English, Uzbek, Korean and Russian. The selection is remembered in the current browser and applies to navigation, forms, status messages, match explanations, country names, dates and map search results. The main report content is written by community members and stays in the language they entered; the app does not automatically translate user-submitted titles or descriptions. Keyboard users can jump directly to the main content, and the language selector and key controls have accessible labels and focus styles.
+
 ## How matching works
 
 The current match suggestions are a deterministic heuristic, not a live AI, computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), ignores common short words, and scores:
@@ -34,6 +38,8 @@ The current match suggestions are a deterministic heuristic, not a live AI, comp
 - Time between when the items were lost/found: up to 5 points for reports within 30 days.
 
 Scores are capped at 100. Suggestions below 25 points are hidden; at most five are shown, highest score first. Each suggestion lists the details that contributed to its score. A score is only a lead for people to compare. It does not verify ownership or prove that two reports describe the same item.
+
+When reports share no distinctive item detail, their score stays below the suggestion threshold. Category, location and timing alone cannot surface a possible match.
 
 ## Project walkthrough
 
@@ -89,26 +95,53 @@ npm run build
 
 The production files are generated in `frontend/dist`.
 
+## Checks
+
+Run the matching behavior checks and production build from `frontend`:
+
+```bash
+npm test
+npm run build
+```
+
+The focused matching tests use Node's built-in test runner, so they do not add a separate test framework dependency.
+
 ## Deployment
 
-GitHub Actions builds the frontend and publishes `frontend/dist` to GitHub Pages on pushes to `main`. The production Supabase URL and publishable key are loaded from `frontend/.env.production` during the build.
+GitHub Actions tests and builds the frontend, then publishes `frontend/dist` to GitHub Pages on pushes to `main`. Add repository Actions secrets named `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` so the deployed site keeps its shared Supabase features. Production builds stop if either setting is missing. For local builds, copy `.env.example` to `.env.local` and add the same values; never use a Supabase service-role key in the frontend.
 
 ## Project structure
 
 ```text
 FindIt-AI/
 ├── .github/workflows/deploy.yml
-├── supabase/migrations/202611130001_init.sql
+├── supabase/migrations/
+│   ├── 202611130001_init.sql
+│   ├── 202611130002_performance_rls.sql
+│   ├── 202611190001_add_item_coordinates.sql
+│   ├── 202611280001_add_occurred_at.sql
+│   └── 202611280002_saved_reports.sql
 ├── frontend/
 │   ├── .env.example
 │   ├── index.html
 │   ├── package.json
 │   ├── package-lock.json
+│   ├── tsconfig.json
+│   ├── tsconfig.node.json
+│   ├── vite.config.ts
 │   └── src/
 │       ├── App.tsx
-│       ├── lib/supabase.ts
+│       ├── components/
+│       │   ├── DateRangePicker.tsx
+│       │   └── GoogleMapPicker.tsx
+│       ├── lib/
+│       │   ├── i18n.ts
+│       │   ├── matching.test.mjs
+│       │   ├── matching.ts
+│       │   └── supabase.ts
 │       ├── main.tsx
-│       └── styles.css
+│       ├── styles.css
+│       └── vite-env.d.ts
 ├── .gitignore
 └── README.md
 ```

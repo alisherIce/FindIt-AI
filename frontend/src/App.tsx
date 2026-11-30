@@ -1,6 +1,25 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import GoogleMapPicker from "./components/GoogleMapPicker";
 import DateRangePicker, { type DateRangeValue } from "./components/DateRangePicker";
+import {
+  isPlaceholderLikeTitle,
+  MINIMUM_MATCH_SUGGESTION_SCORE,
+  normalizeSearchText,
+  scorePotentialMatch,
+  strongestOppositeMatch,
+  type ScoredMatch
+} from "./lib/matching";
+import {
+  formatCountry,
+  LANGUAGES,
+  localeFor,
+  translate,
+  translateMessage,
+  translateMatchReason,
+  type LanguageCode,
+  type TranslationKey,
+} from "./lib/i18n";
+import { readLocalValue, removeLocalValue, writeLocalValue } from "./lib/storage";
 import {
   BackendSession,
   createBackendItem,
@@ -45,6 +64,7 @@ import {
   CircleHelp,
   Laptop,
   LogOut,
+  Mail,
   MapPin,
   Package,
   Plus,
@@ -80,10 +100,7 @@ type Item = {
 };
 
 
-type Match = Item & {
-  matchScore: number;
-  matchReasons: string[];
-};
+type Match = ScoredMatch<Item>;
 type CurrentUser = { id: string; email: string };
 
 function fromBackendItem(row: import("./lib/supabase").BackendItem): Item {
@@ -114,10 +131,38 @@ const categoryIcons: Record<string, typeof Package> = {
   books: BookOpen,
 };
 
+const countryOptions = [
+  ["South Korea", "🇰🇷"], ["United States", "🇺🇸"], ["United Kingdom", "🇬🇧"], ["Uzbekistan", "🇺🇿"],
+  ["Japan", "🇯🇵"], ["Canada", "🇨🇦"], ["Australia", "🇦🇺"], ["Germany", "🇩🇪"], ["France", "🇫🇷"],
+  ["Italy", "🇮🇹"], ["Spain", "🇪🇸"], ["Netherlands", "🇳🇱"], ["Switzerland", "🇨🇭"], ["Sweden", "🇸🇪"],
+  ["Norway", "🇳🇴"], ["Singapore", "🇸🇬"], ["Malaysia", "🇲🇾"], ["Türkiye", "🇹🇷"],
+  ["United Arab Emirates", "🇦🇪"], ["India", "🇮🇳"], ["China", "🇨🇳"], ["Brazil", "🇧🇷"], ["Mexico", "🇲🇽"],
+  ["New Zealand", "🇳🇿"], ["All countries", "🌐"],
+] as const;
+
+const quickSearchClues = [["clueWallet", "Wallet"], ["cluePhone", "Phone"], ["clueKeys", "Keys"], ["clueStudentId", "Student ID"]] as const;
+
 function iconForCategory(category: string) {
   const key = category.toLowerCase();
   const match = Object.entries(categoryIcons).find(([name]) => key.includes(name));
   return match?.[1] ?? Package;
+}
+
+function categoryLabel(category: string, t: (key: TranslationKey) => string) {
+  const categoryKeys: Record<string, TranslationKey> = {
+    electronics: "electronics",
+    accessories: "accessories",
+    documents: "documents",
+    books: "books",
+    clothing: "clothing",
+    "personal item": "personalItem",
+    "personal items": "personalItems",
+    keys: "keys",
+    other: "other",
+  };
+  return categoryKeys[category.trim().toLowerCase()]
+    ? t(categoryKeys[category.trim().toLowerCase()])
+    : category;
 }
 
 async function compressImage(file: File): Promise<string> {
@@ -185,139 +230,17 @@ function toLocalDateTimeInput(date = new Date()) {
   return local.toISOString().slice(0, 16);
 }
 
-function formatDate(value: string) {
+function formatDateTime(value: string, locale: string, fallback: string) {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Recently";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
-}
-
-function formatDateTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Recently";
-  return new Intl.DateTimeFormat(undefined, {
+  if (Number.isNaN(date.getTime())) return fallback;
+  return new Intl.DateTimeFormat(locale, {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
   }).format(date);
-}
-
-function normalizeSearchText(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleLowerCase()
-    .trim();
 }
 
 function itemTimestamp(item: Item) {
   const timestamp = Date.parse(item.occurred_at ?? item.created_at);
   return Number.isFinite(timestamp) ? timestamp : 0;
-}
-
-function matchingWords(value: string) {
-  const ignored = new Set(["the", "and", "for", "with", "near", "from", "was", "were", "this", "that", "have", "has", "its", "item", "found", "lost"]);
-  return new Set(normalizeSearchText(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !ignored.has(word)));
-}
-
-function distanceInKm(a: Item, b: Item) {
-  if (a.latitude == null || a.longitude == null || b.latitude == null || b.longitude == null) return null;
-  const radians = (degrees: number) => degrees * Math.PI / 180;
-  const latitudeDelta = radians(b.latitude - a.latitude);
-  const longitudeDelta = radians(b.longitude - a.longitude);
-  const arc = Math.sin(latitudeDelta / 2) ** 2
-    + Math.cos(radians(a.latitude)) * Math.cos(radians(b.latitude)) * Math.sin(longitudeDelta / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(arc), Math.sqrt(1 - arc));
-}
-
-function scorePotentialMatch(source: Item, candidate: Item): Match {
-  const reasons: string[] = [];
-  let score = 0;
-  if (isPlaceholderLikeTitle(source.title) || isPlaceholderLikeTitle(candidate.title)) {
-    return { ...candidate, matchScore: 0, matchReasons: ["A clear item name is needed before reports can be compared."] };
-  }
-  if (normalizeSearchText(candidate.category) === normalizeSearchText(source.category)) {
-    score += 22;
-    reasons.push("Same category");
-  }
-  // Common item names alone (for example, pen or phone) are not identifying details.
-  const genericItemWords = new Set(["pen", "pencil", "phone", "wallet", "key", "keys", "card", "case", "bag", "book", "bottle", "umbrella", "charger", "earbuds", "headphones", "laptop", "tablet", "watch", "glasses", "id", "item", "black", "white", "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "gray", "grey", "silver", "gold", "clear", "dark", "light"]);
-  const sourceWords = new Set([...matchingWords(source.title + " " + source.description)].filter((word) => !genericItemWords.has(word)));
-  const candidateWords = new Set([...matchingWords(candidate.title + " " + candidate.description)].filter((word) => !genericItemWords.has(word)));
-  const sharedWords = [...candidateWords].filter((word) => sourceWords.has(word));
-  if (sharedWords.length && sourceWords.size && candidateWords.size) {
-    const overlap = sharedWords.length / (sourceWords.size + candidateWords.size - sharedWords.length);
-    score += Math.round(overlap * 35);
-    reasons.push(sharedWords.length === 1 ? "Shared detail: " + sharedWords[0] : sharedWords.length + " shared description details");
-  } else {
-    reasons.push("No distinctive item detail shared");
-  }
-  if (normalizeSearchText(candidate.campus) === normalizeSearchText(source.campus)) {
-    score += 12;
-    reasons.push("Same campus");
-  }
-  if (source.country && candidate.country && normalizeSearchText(source.country) === normalizeSearchText(candidate.country)) {
-    score += 3;
-    reasons.push("Same country");
-  }
-  const sourceLocationWords = matchingWords(source.location);
-  const candidateLocationWords = matchingWords(candidate.location);
-  const sharedLocationWords = [...candidateLocationWords].filter((word) => sourceLocationWords.has(word));
-  const sameLocation = normalizeSearchText(source.location) === normalizeSearchText(candidate.location);
-  if (source.location.trim() && candidate.location.trim() && (sameLocation || sharedLocationWords.length > 0)) {
-    const locationOverlap = sameLocation ? 1 : sharedLocationWords.length / Math.max(sourceLocationWords.size, candidateLocationWords.size, 1);
-    score += Math.round(locationOverlap * 8);
-    reasons.push(sameLocation ? "Same reported location" : "Similar location details");
-  }
-  const distance = distanceInKm(source, candidate);
-  if (distance != null) {
-    if (distance <= 0.5) {
-      score += 15;
-      reasons.push("Within 500 m");
-    } else if (distance <= 2) {
-      score += 12;
-      reasons.push("About " + (distance < 1 ? Math.round(distance * 1000) + " m" : distance.toFixed(1) + " km") + " away");
-    } else if (distance <= 10) {
-      score += 7;
-      reasons.push("About " + Math.round(distance) + " km away");
-    } else if (distance <= 25) {
-      score += 3;
-      reasons.push("Within " + Math.round(distance) + " km");
-    }
-  }
-  const sourceTime = Date.parse(source.occurred_at ?? source.created_at);
-  const candidateTime = Date.parse(candidate.occurred_at ?? candidate.created_at);
-  if (Number.isFinite(sourceTime) && Number.isFinite(candidateTime)) {
-    const daysApart = Math.abs(sourceTime - candidateTime) / 86400000;
-    if (daysApart <= 1) {
-      score += 5;
-      reasons.push("Reported within a day");
-    } else if (daysApart <= 3) {
-      score += 4;
-      reasons.push("Reported within 3 days");
-    } else if (daysApart <= 7) {
-      score += 3;
-      reasons.push("Reported within a week");
-    } else if (daysApart <= 30) {
-      score += 1;
-      reasons.push("Reported within a month");
-    }
-  }
-  // Location and timing help narrow a search, but cannot make a generic name a strong match.
-  const confidenceLimitedScore = sharedWords.length ? score : Math.min(score, 55);
-  return { ...candidate, matchScore: Math.min(100, confidenceLimitedScore), matchReasons: reasons };
-}
-
-function isPlaceholderLikeTitle(title: string) {
-  const normalized = normalizeSearchText(title).replace(/[^a-z0-9]/g, "");
-  const commonPlaceholders = new Set(["test", "testitem", "testing", "asdf", "qwerty", "placeholder", "sampleitem"]);
-  return commonPlaceholders.has(normalized) || (/^[a-z]{5,}$/.test(normalized) && !/[aeiouy]/.test(normalized));
-}
-
-function strongestOppositeMatch(item: Item, items: Item[]): Match | null {
-  if (isPlaceholderLikeTitle(item.title)) return null;
-  return items
-    .filter((candidate) => candidate.id !== item.id && candidate.item_type !== item.item_type && !isPlaceholderLikeTitle(candidate.title))
-    .map((candidate) => scorePotentialMatch(item, candidate))
-    .filter((candidate) => candidate.matchScore >= 60)
-    .sort((a, b) => b.matchScore - a.matchScore)[0] ?? null;
 }
 
 type DemoUser = CurrentUser;
@@ -347,9 +270,106 @@ function createDemoItems(): Item[] {
   }));
 }
 
+function useDialogAccessibility(isOpen: boolean, onClose: () => void) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+
+    const previouslyFocused = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const focusableSelector = [
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      "[tabindex]:not([tabindex='-1'])",
+    ].join(",");
+    const getFocusableElements = () => Array.from(
+      dialog.querySelectorAll<HTMLElement>(focusableSelector)
+    ).filter((element) => (
+      !element.hasAttribute("hidden") &&
+      element.getAttribute("aria-hidden") !== "true" &&
+      getComputedStyle(element).visibility !== "hidden" &&
+      element.getClientRects().length > 0
+    ));
+
+    const focusable = getFocusableElements();
+    if (focusable.length > 0) focusable[0].focus();
+    else {
+      dialog.tabIndex = -1;
+      dialog.focus();
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('.modal[aria-modal="true"]'));
+      if (openDialogs[openDialogs.length - 1] !== dialog) return;
+
+      if (event.key === "Escape") {
+        // Let nested pickers such as the date calendar close before their parent dialog.
+        if (dialog.querySelector('[role="dialog"]')) return;
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+      const currentFocusable = getFocusableElements();
+      if (currentFocusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = currentFocusable[0];
+      const last = currentFocusable[currentFocusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, [isOpen]);
+
+  return dialogRef;
+}
+
+function initialLanguage(): LanguageCode {
+  const savedLanguage = readLocalValue("findit_language");
+  if (LANGUAGES.some((entry) => entry.code === savedLanguage)) {
+    return savedLanguage as LanguageCode;
+  }
+
+  const browserLanguage = typeof navigator === "undefined" ? "en" : navigator.language.split("-")[0].toLowerCase();
+  return LANGUAGES.find((entry) => entry.code === browserLanguage)?.code ?? "en";
+}
+
 export default function App() {
+  const [language, setLanguage] = useState<LanguageCode>(initialLanguage);
+  const t = (key: TranslationKey) => translate(language, key);
+  const locale = localeFor(language);
+  useEffect(() => {
+    writeLocalValue("findit_language", language);
+    document.documentElement.lang = language;
+    document.title = translate(language, "pageTitle");
+    document.querySelector('meta[name="description"]')?.setAttribute("content", translate(language, "pageDescription"));
+  }, [language]);
+
   const [items, setItems] = useState<Item[]>([]);
-  const [token, setToken] = useState(() => localStorage.getItem(DEMO_SESSION_KEY) ?? "");
+  const [token, setToken] = useState(() => readLocalValue(DEMO_SESSION_KEY) ?? "");
   const [backendSession, setBackendSession] = useState<BackendSession | null>(null);
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [showAuth, setShowAuth] = useState(false);
@@ -380,10 +400,15 @@ export default function App() {
   const [matchesFor, setMatchesFor] = useState<Item | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   const [notice, setNotice] = useState("");
-  const [country, setCountry] = useState(() => localStorage.getItem("findit_profile_country") || "South Korea");
+  const authDialogRef = useDialogAccessibility(showAuth, () => setShowAuth(false));
+  const reportDialogRef = useDialogAccessibility(showReport, () => setShowReport(false));
+  const matchesDialogRef = useDialogAccessibility(Boolean(matchesFor), () => setMatchesFor(null));
+  const contactDialogRef = useDialogAccessibility(Boolean(contactItem), () => setContactItem(null));
+  const inboxDialogRef = useDialogAccessibility(showInbox, () => setShowInbox(false));
+  const [country, setCountry] = useState(() => readLocalValue("findit_profile_country") || "South Korea");
   const [selectedLocation, setSelectedLocation] = useState<{address:string;latitude:number;longitude:number}|null>(null);
   const [authCountry, setAuthCountry] = useState("South Korea");
-  useEffect(() => { localStorage.setItem("findit_profile_country", country); }, [country]);
+  useEffect(() => { writeLocalValue("findit_profile_country", country); }, [country]);
   const [showResultsFilters, setShowResultsFilters] = useState(false);
   const [pickedRange, setPickedRange] = useState<DateRangeValue>({});
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "relevance">("newest");
@@ -392,7 +417,7 @@ export default function App() {
   const savedStorageKey = `findit_saved_reports:${currentUser?.id ?? "guest"}`;
   useEffect(() => {
     try {
-      const stored: unknown = JSON.parse(localStorage.getItem(savedStorageKey) ?? "[]");
+      const stored: unknown = JSON.parse(readLocalValue(savedStorageKey) ?? "[]");
       setSavedItemIds(Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string") : []);
     } catch {
       setSavedItemIds([]);
@@ -403,7 +428,7 @@ export default function App() {
     const wasSaved = savedItemIds.includes(itemId);
     const next = wasSaved ? savedItemIds.filter((id) => id !== itemId) : [...savedItemIds, itemId];
     setSavedItemIds(next);
-    try { localStorage.setItem(savedStorageKey, JSON.stringify(next)); } catch { /* Keep the current page state even if storage is full. */ }
+    writeLocalValue(savedStorageKey, JSON.stringify(next));
     if (!isSupabaseConfigured || !backendSession || !currentUser) return;
     try {
       if (wasSaved) await removeSavedReportForUser(currentUser.id, itemId, backendSession.access_token);
@@ -430,14 +455,14 @@ export default function App() {
           return [...byId.values()];
         });
       } else {
-        const stored = localStorage.getItem(DEMO_ITEMS_KEY);
+        const stored = readLocalValue(DEMO_ITEMS_KEY);
         if (stored) {
           const parsed: unknown = JSON.parse(stored);
           if (!Array.isArray(parsed)) throw new Error("Saved reports have an unsupported format.");
           setItems(parsed as Item[]);
         } else {
           const samples = createDemoItems();
-          localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(samples));
+          writeLocalValue(DEMO_ITEMS_KEY, JSON.stringify(samples));
           setItems(samples);
         }
         setHasMoreReports(false);
@@ -478,17 +503,17 @@ export default function App() {
 
       loadItems();
       try {
-        const sessionId = localStorage.getItem(DEMO_SESSION_KEY);
-        const storedUsers: unknown = JSON.parse(localStorage.getItem(DEMO_USERS_KEY) ?? "[]");
+        const sessionId = readLocalValue(DEMO_SESSION_KEY);
+        const storedUsers: unknown = JSON.parse(readLocalValue(DEMO_USERS_KEY) ?? "[]");
         const users = Array.isArray(storedUsers) ? storedUsers as DemoUser[] : [];
         const user = users.find((entry) => entry.id === sessionId);
         if (user) setCurrentUser({ id: user.id, email: user.email });
         else {
-          localStorage.removeItem(DEMO_SESSION_KEY);
+          removeLocalValue(DEMO_SESSION_KEY);
           setToken("");
         }
       } catch {
-        localStorage.removeItem(DEMO_SESSION_KEY);
+        removeLocalValue(DEMO_SESSION_KEY);
         setToken("");
         setCurrentUser(null);
       }
@@ -508,7 +533,7 @@ export default function App() {
       if (event.key === DEMO_SESSION_KEY && !isSupabaseConfigured) {
         const sessionId = event.newValue;
         try {
-          const users: DemoUser[] = JSON.parse(localStorage.getItem(DEMO_USERS_KEY) ?? "[]");
+          const users: DemoUser[] = JSON.parse(readLocalValue(DEMO_USERS_KEY) ?? "[]");
           const user = users.find((entry) => entry.id === sessionId);
           setCurrentUser(user ? { id: user.id, email: user.email } : null);
           setToken(sessionId ?? "");
@@ -581,7 +606,7 @@ useEffect(() => {
     try {
       const [remoteIds, rawLocal] = await Promise.all([
         listSavedReportIds(currentUser.id, backendSession.access_token),
-        Promise.resolve(localStorage.getItem(savedStorageKey))
+        Promise.resolve(readLocalValue(savedStorageKey))
       ]);
       const parsed: unknown = JSON.parse(rawLocal ?? "[]");
       const localIds = Array.isArray(parsed)
@@ -590,7 +615,7 @@ useEffect(() => {
       const mergedIds = [...new Set([...remoteIds, ...localIds])];
       if (cancelled) return;
       setSavedItemIds(mergedIds);
-      localStorage.setItem(savedStorageKey, JSON.stringify(mergedIds));
+      writeLocalValue(savedStorageKey, JSON.stringify(mergedIds));
       const remoteSet = new Set(remoteIds);
       await Promise.all(localIds.filter((id) => !remoteSet.has(id)).map((id) =>
         saveReportForUser(currentUser.id, id, backendSession.access_token)
@@ -605,6 +630,9 @@ useEffect(() => {
 
 const filteredItems = useMemo(() => {
   const term = normalizeSearchText(search);
+  const canonicalClue = quickSearchClues.find(([key]) => normalizeSearchText(translate(language, key)) === term)?.[1];
+  const queryTerm = canonicalClue ? normalizeSearchText(canonicalClue) : term;
+  const searchTerms = canonicalClue ? [term, queryTerm] : [term];
 
   const matching = activeItems.filter((item) => {
     const typeMatches =
@@ -627,12 +655,14 @@ const filteredItems = useMemo(() => {
       [
         item.title,
         item.category,
+        categoryLabel(item.category, (key) => translate(language, key)),
         item.campus,
         item.country ?? "",
+        formatCountry(language, item.country ?? "South Korea"),
         item.location,
         item.description
       ].some((value) =>
-        normalizeSearchText(value).includes(term)
+        searchTerms.some((query) => normalizeSearchText(value).includes(query))
       );
 
     return (
@@ -650,12 +680,14 @@ const filteredItems = useMemo(() => {
     const title = normalizeSearchText(item.title);
     const location = normalizeSearchText(item.location);
     const category = normalizeSearchText(item.category);
-    if (title === term) return 5;
-    if (title.startsWith(term)) return 4;
-    if (title.includes(term)) return 3;
-    if (category.includes(term)) return 2;
-    if (location.includes(term) || normalizeSearchText(item.campus).includes(term)) return 1;
-    if (normalizeSearchText(item.description).includes(term)) return 0.5;
+    const displayCategory = normalizeSearchText(categoryLabel(item.category, (key) => translate(language, key)));
+    const displayCountry = normalizeSearchText(formatCountry(language, item.country ?? "South Korea"));
+    if (title === queryTerm) return 5;
+    if (title.startsWith(queryTerm)) return 4;
+    if (title.includes(queryTerm)) return 3;
+    if (category.includes(queryTerm) || displayCategory.includes(term)) return 2;
+    if (location.includes(queryTerm) || normalizeSearchText(item.campus).includes(queryTerm) || displayCountry.includes(term)) return 1;
+    if (normalizeSearchText(item.description).includes(queryTerm)) return 0.5;
     return 0;
   };
 
@@ -667,7 +699,7 @@ const filteredItems = useMemo(() => {
     const timeDifference = itemTimestamp(b) - itemTimestamp(a);
     return sortOrder === "oldest" ? -timeDifference : timeDifference;
   });
-}, [activeItems, filter, categoryFilter, country, search, pickedRange, sortOrder, showSavedOnly, savedItemIds]);
+}, [activeItems, filter, categoryFilter, country, search, language, pickedRange, sortOrder, showSavedOnly, savedItemIds]);
 
 function resetReportFilters() {
   setFilter("found");
@@ -727,10 +759,10 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
   try {
     const email = authEmail.trim().toLowerCase();
     if (!email) throw new Error("Please enter your email.");
-    const chosenCountry = authMode === "register" ? authCountry : (localStorage.getItem(`findit_profile_country:${email}`) || country);
+    const chosenCountry = authMode === "register" ? authCountry : (readLocalValue(`findit_profile_country:${email}`) || country);
     setCountry(chosenCountry);
-    localStorage.setItem("findit_profile_country", chosenCountry);
-    localStorage.setItem(`findit_profile_country:${email}`, chosenCountry);
+    writeLocalValue("findit_profile_country", chosenCountry);
+    writeLocalValue(`findit_profile_country:${email}`, chosenCountry);
 
     if (isSupabaseConfigured) {
       if (authPassword.length < 8) throw new Error("Use a password with at least 8 characters.");
@@ -752,13 +784,13 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
         setBackendSession(session);
         setToken(session.access_token);
         setCurrentUser({ id: session.user.id, email: session.user.email ?? email });
-        const savedCountry = session.user.user_metadata?.country || localStorage.getItem("findit_profile_country:" + email) || country;
+        const savedCountry = session.user.user_metadata?.country || readLocalValue("findit_profile_country:" + email) || country;
         setCountry(savedCountry);
-        localStorage.setItem("findit_profile_country:" + email, savedCountry);
+        writeLocalValue("findit_profile_country:" + email, savedCountry);
         setNotice("You are signed in to FindIt AI.");
       }
     } else {
-      const users: DemoUser[] = JSON.parse(localStorage.getItem(DEMO_USERS_KEY) ?? "[]");
+      const users: DemoUser[] = JSON.parse(readLocalValue(DEMO_USERS_KEY) ?? "[]");
       let user = users.find((entry) => entry.email.toLowerCase() === email);
       if (authMode === "register") {
         if (user) throw new Error("A demo profile with this email already exists.");
@@ -767,8 +799,8 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
       } else if (!user) {
         throw new Error("No local profile exists. Create a demo profile first.");
       }
-      localStorage.setItem(DEMO_USERS_KEY, JSON.stringify(users));
-      localStorage.setItem(DEMO_SESSION_KEY, user.id);
+      writeLocalValue(DEMO_USERS_KEY, JSON.stringify(users));
+      writeLocalValue(DEMO_SESSION_KEY, user.id);
       setToken(user.id);
       setCurrentUser({ id: user.id, email: user.email });
       setNotice(authMode === "register"
@@ -796,11 +828,11 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
         await signOutFromBackend();
         setBackendSession(null);
       } else {
-        localStorage.removeItem(DEMO_SESSION_KEY);
+        removeLocalValue(DEMO_SESSION_KEY);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "The server could not revoke the session; this browser has still been signed out.");
-      if (isSupabaseConfigured) localStorage.removeItem("findit_supabase_session");
+      if (isSupabaseConfigured) removeLocalValue("findit_supabase_session");
     } finally {
       setToken("");
       setCurrentUser(null);
@@ -877,7 +909,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
         created_at: new Date().toISOString()
       };
       const nextItems = [nextItem, ...items];
-      localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
+      writeLocalValue(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
       setItems(nextItems);
       setNotice("Demo report saved in this browser. Add Supabase settings to publish it for everyone.");
     }
@@ -902,7 +934,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     const ranked: Match[] = activeItems
       .filter((candidate) => candidate.id !== item.id && candidate.item_type === oppositeType)
       .map((candidate) => scorePotentialMatch(item, candidate))
-      .filter((candidate) => candidate.matchScore >= 25)
+      .filter((candidate) => candidate.matchScore >= MINIMUM_MATCH_SUGGESTION_SCORE)
       .sort((a, b) => b.matchScore - a.matchScore)
       .slice(0, 5);
     setMatches(ranked);
@@ -913,6 +945,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     if (!isSupabaseConfigured || !backendSession || !currentUser) {
       setNotice("Secure contact requests need a signed-in account in cloud mode.");
       if (!currentUser) {
+        setMatchesFor(null);
         setAuthError("");
         setAuthMode("login");
         setShowAuth(true);
@@ -924,7 +957,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
       return;
     }
     setContactItem(item);
-    setContactMessage(`Hello, I may have information about your ${item.title.toLowerCase()} report. Could we verify a few details?`);
+    setContactMessage(t("contactMessageDefault").replace("{title}", item.title));
   }
 
   async function sendContactRequest(event: FormEvent<HTMLFormElement>) {
@@ -974,12 +1007,12 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     if (item.owner_id !== currentUser?.id) return;
     try {
       if (isSupabaseConfigured) {
-        if (!backendSession) throw new Error("Please sign in again.");
+        if (!backendSession) throw new Error("Your session expired. Please sign in again.");
         await resolveBackendItem(item.id, currentUser.id, backendSession.access_token);
         setItems((current) => current.filter((entry) => entry.id !== item.id));
       } else {
         const nextItems = items.map((entry) => entry.id === item.id ? { ...entry, status: "resolved" } : entry);
-        localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
+        writeLocalValue(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
         setItems(nextItems);
       }
       setNotice("Your report was marked as resolved.");
@@ -989,156 +1022,166 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" lang={language}>
+      <a className="skip-link" href="#main-content">{t("skipToContent")}</a>
       <header className="topbar is-visible">
-        <a className="brand" href="#discover" aria-label="FindIt AI home">
+        <a className="brand" href="#discover" aria-label={t("home")}>
           <span className="brand-mark"><MapPin size={22} fill="currentColor" strokeWidth={2.5} /></span>
           <span className="brand-word">FindIt <span className="brand-ai">AI</span></span>
         </a>
-        <nav className="top-nav" aria-label="Main navigation">
-          <a className="nav-active" href="#discover">Search items</a>
-          <a href="#how-it-works">How it works</a>
-          <a href="#organizations">For organizations</a>
+        <nav className="top-nav" aria-label={t("mainNavigation")}>
+          <a className="nav-active" href="#discover">{t("navSearch")}</a>
+          <a href="#how-it-works">{t("navHow")}</a>
+          <a href="#organizations">{t("navOrganizations")}</a>
         </nav>
         <div className="topbar-right">
-          <button className="country-nav" type="button" aria-label={`Country: ${country}. Change country`} title="Change country for your search" onClick={() => { const selector = document.getElementById("country-select"); selector?.scrollIntoView({ behavior: "smooth", block: "center" }); selector?.focus(); }}><Globe2 size={17} /> <span>{country === "All countries" ? "Everywhere" : country}</span> <ChevronDown size={14} /></button>
-          <button className="help-nav" type="button" onClick={() => document.getElementById("faq-title")?.scrollIntoView({ behavior: "smooth" })}><CircleHelp size={18} /> Help</button>
-          {isSupabaseConfigured && currentUser && <button className="button button-outline button-small" type="button" onClick={() => setShowInbox(true)}>Inbox {contactRequests.filter((request) => request.owner_id === currentUser.id && request.status === "pending").length > 0 ? `(${contactRequests.filter((request) => request.owner_id === currentUser.id && request.status === "pending").length})` : ""}</button>}
+          <label className="language-switcher" title={t("language")}>
+            <Globe2 size={15} aria-hidden="true" />
+            <span className="language-switcher-label" aria-hidden="true">{t("language")}</span>
+            <select value={language} aria-label={t("language")} onChange={(event) => setLanguage(event.target.value as LanguageCode)}>
+              {LANGUAGES.map((entry) => <option key={entry.code} value={entry.code}>{entry.label}</option>)}
+            </select>
+          </label>
+          <button className="country-nav" type="button" aria-label={`${t("changeCountry")}: ${formatCountry(language, country)}`} title={t("changeCountry")} onClick={() => { const selector = document.getElementById("country-select"); selector?.scrollIntoView({ behavior: "smooth", block: "center" }); selector?.focus(); }}><Globe2 size={17} /> <span>{country === "All countries" ? t("everywhere") : formatCountry(language, country)}</span> <ChevronDown size={14} /></button>
+          <button className="help-nav" type="button" aria-label={t("help")} onClick={() => document.getElementById("faq-title")?.scrollIntoView({ behavior: "smooth" })}><CircleHelp size={18} /> <span>{t("help")}</span></button>
+          {isSupabaseConfigured && currentUser && <button className="button button-outline button-small inbox-nav-button" type="button" aria-label={t("inbox")} onClick={() => setShowInbox(true)}><Mail size={15} /><span>{t("inbox")} {contactRequests.filter((request) => request.owner_id === currentUser.id && request.status === "pending").length > 0 ? `(${contactRequests.filter((request) => request.owner_id === currentUser.id && request.status === "pending").length})` : ""}</span></button>}
           {currentUser ? (
             <div className="account-actions">
               <span className="account-email">{currentUser.email}</span>
-              <button className="icon-button signout-button" onClick={signOut} aria-label="Sign out" title="Sign out"><LogOut size={16} /></button>
+              <button className="icon-button signout-button" type="button" onClick={signOut} aria-label={t("signOut")} title={t("signOut")}><LogOut size={16} /></button>
             </div>
           ) : (
-            <button className="button button-outline button-small" onClick={() => { setAuthError(""); setAuthMode("login"); setShowAuth(true); }}>Sign in</button>
+            <button className="button button-outline button-small" type="button" onClick={() => { setAuthError(""); setAuthMode("login"); setShowAuth(true); }}>{t("signIn")}</button>
           )}
-          <button className="button button-dark button-small" onClick={() => openReport("lost")}>
-            <Plus size={16} /> Report an item
+          <button className="button button-dark button-small report-nav-button" type="button" aria-label={t("reportItem")} onClick={() => openReport("lost")}>
+            <Plus size={16} /> <span>{t("reportItem")}</span>
           </button>
         </div>
       </header>
 
-      <main>
+      <main id="main-content">
         <section className="hero" id="discover">
           <div className="hero-copy">
-            <div className="eyebrow"><Sparkles size={14} /> SMART CAMPUS LOST & FOUND</div>
-            <h1>Lost something?<br /><span>Let’s bring it back.</span></h1>
+            <div className="eyebrow"><Sparkles size={14} /> {t("heroEyebrow")}</div>
+            <h1>{t("heroTitleOne")}<br /><span>{t("heroTitleTwo")}</span></h1>
             <p className="hero-description">
               {isSupabaseConfigured
-                ? "Search shared community reports, compare possible matches and contact report owners privately."
-                : "Search sample reports and compare possible matches in this interactive browser demo."}
+                ? t("heroDescCloud")
+                : t("heroDescDemo")}
             </p>
             <div className="hero-search">
-              <label className="hero-country"><Globe2 size={18} /><select id="country-select" value={country} onChange={(event) => setCountry(event.target.value)} aria-label="Choose country"><option value="South Korea">🇰🇷  South Korea</option><option value="United States">🇺🇸  United States</option><option value="United Kingdom">🇬🇧  United Kingdom</option><option value="Uzbekistan">🇺🇿  Uzbekistan</option><option value="Japan">🇯🇵  Japan</option><option value="Canada">🇨🇦  Canada</option><option value="Australia">🇦🇺  Australia</option><option value="Germany">🇩🇪  Germany</option><option value="France">🇫🇷  France</option><option value="Italy">🇮🇹  Italy</option><option value="Spain">🇪🇸  Spain</option><option value="Netherlands">🇳🇱  Netherlands</option><option value="Switzerland">🇨🇭  Switzerland</option><option value="Sweden">🇸🇪  Sweden</option><option value="Norway">🇳🇴  Norway</option><option value="Singapore">🇸🇬  Singapore</option><option value="Malaysia">🇲🇾  Malaysia</option><option value="Türkiye">🇹🇷  Türkiye</option><option value="United Arab Emirates">🇦🇪  United Arab Emirates</option><option value="India">🇮🇳  India</option><option value="China">🇨🇳  China</option><option value="Brazil">🇧🇷  Brazil</option><option value="Mexico">🇲🇽  Mexico</option><option value="New Zealand">🇳🇿  New Zealand</option><option value="All countries">🌐  All countries</option></select><ChevronDown size={14} /></label>
+              <label className="hero-country"><Globe2 size={18} /><select id="country-select" value={country} onChange={(event) => setCountry(event.target.value)} aria-label={t("chooseCountry")}>
+                {countryOptions.map(([name, flag]) => <option key={name} value={name}>{flag}  {formatCountry(language, name)}</option>)}
+              </select><ChevronDown size={14} /></label>
               <label className="hero-query"><Search size={19} />
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Enter") { setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); } }}
-                placeholder="What have you lost? Try wallet, keys, phone..."
-                aria-label="Search lost and found items"
+                placeholder={t("heroSearchPlaceholder")}
+                aria-label={t("searchLostAndFound")}
               /></label>
-              <button className="hero-search-submit" type="button" aria-label="Search" onClick={() => { setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}><Search size={21} /></button>
+              <button className="hero-search-submit" type="button" aria-label={t("search")} onClick={() => { setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}><Search size={21} /></button>
             </div>
             <div className="hero-actions hero-search-prompt">
-              <span><Search size={15} /> Search found-item reports first</span>
+              <span><Search size={15} /> {t("searchFoundFirst")}</span>
               <button className="button button-primary" type="button" onClick={() => { setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>
-                Browse recent finds <ArrowUpRight size={17} />
+                {t("browseRecentFinds")} <ArrowUpRight size={17} />
               </button>
             </div>
-            <div className="hero-quick-links">
-              <span>Pick a clue to explore</span>
-              {["Wallet", "Phone", "Keys", "Student ID"].map((term) => (
-                <button key={term} onClick={() => { setSearch(term); setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>{term}</button>
+          <div className="hero-quick-links">
+              <span>{t("pickClue")}</span>
+              {quickSearchClues.map(([key, term]) => (
+                <button key={term} type="button" onClick={() => { setSearch(t(key)); setFilter("found"); setShowResultsFilters(true); document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" }); }}>{t(key)}</button>
               ))}
             </div>
-            <div className="trust-line"><ShieldCheck size={16} /> {isSupabaseConfigured ? "Shared community reports are enabled." : "Demo reports stay in this browser. Cloud sharing is not configured yet."}</div>
+            <div className="trust-line"><ShieldCheck size={16} /> {isSupabaseConfigured ? t("trustShared") : t("trustDemo")}</div>
           </div>
           <div className="hero-art" aria-hidden="true">
             <div className="hero-match-grid" />
-            <div className="hero-visual-label"><span className="live-dot" /> HOW A MATCH STARTS</div>
+            <div className="hero-visual-label"><span className="live-dot" /> {t("matchStarts")}</div>
             <article className="hero-item-card hero-item-lost">
               <span className="hero-card-icon"><Wallet size={20} /></span>
-              <span className="hero-card-label">LOST REPORT</span>
-              <strong>Black leather wallet</strong>
-              <small><MapPin size={13} /> Campus library · 2:14 PM</small>
+              <span className="hero-card-label">{t("lostReport")}</span>
+              <strong>{t("heroMockLostItem")}</strong>
+              <small><MapPin size={13} /> {t("heroMockCampusLibrary")} · {t("heroMockTimeOne")}</small>
             </article>
-            <div className="hero-match-connector"><span><Sparkles size={16} /> MATCH SIGNAL</span><strong>84 <small>/ 100</small></strong><i /></div>
+            <div className="hero-match-connector"><span><Sparkles size={16} /> {t("matchSignal")}</span><strong>84 <small>/ 100</small></strong><i /></div>
             <article className="hero-item-card hero-item-found">
               <span className="hero-card-icon"><BadgeCheck size={20} /></span>
-              <span className="hero-card-label">FOUND REPORT</span>
-              <strong>Dark wallet</strong>
-              <small><MapPin size={13} /> Main library · 2:32 PM</small>
+              <span className="hero-card-label">{t("foundReport")}</span>
+              <strong>{t("heroMockFoundItem")}</strong>
+              <small><MapPin size={13} /> {t("heroMockMainLibrary")} · {t("heroMockTimeTwo")}</small>
             </article>
-            <div className="hero-visual-footnote"><ShieldCheck size={15} /> A useful lead. Always verify details.</div>
+            <div className="hero-visual-footnote"><ShieldCheck size={15} /> {t("matchFootnote")}</div>
           </div>
         </section>
 
-        <section className="partners-section" aria-label="FindIt AI partner organizations">
-          <h2 className="partner-intro">Designed for campus and community organizations</h2>
-          <p className="partners-subtitle">Potential places where a shared lost-and-found service could connect people</p>
+        <section className="partners-section" aria-label={t("partnersTitle")}>
+          <h2 className="partner-intro">{t("partnersTitle")}</h2>
+          <p className="partners-subtitle">{t("partnersSubtitle")}</p>
           <div className="partners-marquee">
             <div className="partners-track">
               <div className="partners-group">
-                <span className="partner-logo partner-gachon"><span className="partner-symbol">C</span> CAMPUS COMMUNITIES</span>
-                <span className="partner-logo"><Building2 size={24}/> CAMPUS LIFE</span>
-                <span className="partner-logo"><GraduationCap size={25}/> STUDENT SERVICES</span>
-                <span className="partner-logo"><BookOpen size={24}/> UNIVERSITY LIBRARY</span>
-                <span className="partner-logo"><Bus size={25}/> CAMPUS TRANSIT</span>
-                <span className="partner-logo"><ShieldCheck size={24}/> CAMPUS SECURITY</span>
+                <span className="partner-logo partner-gachon"><span className="partner-symbol">C</span> {t("campusCommunities")}</span>
+                <span className="partner-logo"><Building2 size={24}/> {t("campusLife")}</span>
+                <span className="partner-logo"><GraduationCap size={25}/> {t("studentServices")}</span>
+                <span className="partner-logo"><BookOpen size={24}/> {t("universityLibrary")}</span>
+                <span className="partner-logo"><Bus size={25}/> {t("campusTransit")}</span>
+                <span className="partner-logo"><ShieldCheck size={24}/> {t("campusSecurity")}</span>
               </div>
               <div className="partners-group" aria-hidden="true">
-                <span className="partner-logo partner-gachon"><span className="partner-symbol">C</span> CAMPUS COMMUNITIES</span>
-                <span className="partner-logo"><Building2 size={24}/> CAMPUS LIFE</span>
-                <span className="partner-logo"><GraduationCap size={25}/> STUDENT SERVICES</span>
-                <span className="partner-logo"><BookOpen size={24}/> UNIVERSITY LIBRARY</span>
-                <span className="partner-logo"><Bus size={25}/> CAMPUS TRANSIT</span>
-                <span className="partner-logo"><ShieldCheck size={24}/> CAMPUS SECURITY</span>
+                <span className="partner-logo partner-gachon"><span className="partner-symbol">C</span> {t("campusCommunities")}</span>
+                <span className="partner-logo"><Building2 size={24}/> {t("campusLife")}</span>
+                <span className="partner-logo"><GraduationCap size={25}/> {t("studentServices")}</span>
+                <span className="partner-logo"><BookOpen size={24}/> {t("universityLibrary")}</span>
+                <span className="partner-logo"><Bus size={25}/> {t("campusTransit")}</span>
+                <span className="partner-logo"><ShieldCheck size={24}/> {t("campusSecurity")}</span>
               </div>
             </div>
           </div>
         </section>
 
-        <section className="proof-band" aria-label="FindIt AI product value">
+        <section className="proof-band" aria-label={t("productValueLabel")}>
           <div className="proof-copy">
-            <div className="eyebrow">A CLEARER WAY TO SEARCH</div>
-            <h2>Small things. Big relief.</h2>
-            <p>Browse reports and compare details to find possible leads in your community.</p>
+            <div className="eyebrow">{t("proofEyebrow")}</div>
+            <h2>{t("proofTitle")}</h2>
+            <p>{t("proofDescription")}</p>
           </div>
           <div className="proof-points review-quote">
-            <strong>Search first. Compare carefully. Arrange a safe handover.</strong>
-            <span>FindIt AI product principles</span>
+            <strong>{t("safeHandover")}</strong>
+            <span>{t("productPrinciples")}</span>
           </div>
         </section>
 
-        <section className="stats-row" aria-label="Community report statistics">
-          <div className="stat-block"><span className="stat-icon stat-purple"><Package size={18} /></span><div><strong>{activeItems.length}</strong><span>Active reports</span></div></div>
-          <div className="stat-block"><span className="stat-icon stat-orange"><Search size={18} /></span><div><strong>{lostCount}</strong><span>Items lost</span></div></div>
-          <div className="stat-block"><span className="stat-icon stat-green"><Check size={18} /></span><div><strong>{foundCount}</strong><span>Items found</span></div></div>
+        <section className="stats-row" aria-label={t("reportStatisticsLabel")}>
+          <div className="stat-block"><span className="stat-icon stat-purple"><Package size={18} /></span><div><strong>{activeItems.length}</strong><span>{t("activeReports")}</span></div></div>
+          <div className="stat-block"><span className="stat-icon stat-orange"><Search size={18} /></span><div><strong>{lostCount}</strong><span>{t("itemsLost")}</span></div></div>
+          <div className="stat-block"><span className="stat-icon stat-green"><Check size={18} /></span><div><strong>{foundCount}</strong><span>{t("itemsFound")}</span></div></div>
         </section>
 
         <section className="list-section" id="community-board">
           {showResultsFilters && (
-            <div className="results-searchbar" aria-label="Search result filters">
-              <label className="results-country"><Globe2 size={17} /><select value={country} onChange={(event) => setCountry(event.target.value)} aria-label="Filter by country">
-                <option>South Korea</option><option>United States</option><option>United Kingdom</option><option>Uzbekistan</option><option>Japan</option><option>Canada</option><option>Australia</option><option>Germany</option><option>France</option><option>Italy</option><option>Spain</option><option>Netherlands</option><option>Switzerland</option><option>Sweden</option><option>Norway</option><option>Singapore</option><option>Malaysia</option><option>Türkiye</option><option>United Arab Emirates</option><option>India</option><option>China</option><option>Brazil</option><option>Mexico</option><option>New Zealand</option><option>All countries</option>
+            <div className="results-searchbar" aria-label={t("filterReports")}>
+              <label className="results-country"><Globe2 size={17} /><select value={country} onChange={(event) => setCountry(event.target.value)} aria-label={t("chooseCountry")}>
+                {countryOptions.map(([name, flag]) => <option key={name} value={name}>{flag}  {formatCountry(language, name)}</option>)}
               </select><ChevronDown size={14} /></label>
-              <label className="results-location"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Key in Seoul" aria-label="Search by item or location" /></label>
-              <div className="results-date"><DateRangePicker value={pickedRange} onChange={setPickedRange} /></div>
-              <button className="results-search-button" type="button" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })} aria-label="Apply search"><Search size={19} /></button>
+              <label className="results-location"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("searchItemsPlaces")} aria-label={t("searchLostAndFound")} /></label>
+              <div className="results-date"><DateRangePicker value={pickedRange} onChange={setPickedRange} language={language} /></div>
+              <button className="results-search-button" type="button" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })} aria-label={t("search")}><Search size={19} /></button>
             </div>
           )}
           <div className="section-heading">
             <div>
-              <div className="eyebrow">SEARCH COMMUNITY REPORTS</div>
-              <h2>{filter === "lost" ? "Lost items people are searching for" : filter === "all" ? "Recent lost and found reports" : "Found items you may be looking for"}</h2>
-              <p>{isSupabaseConfigured ? "Browse shared campus reports and compare possible matches. Suggestions use report text and categories." : "Search sample and locally saved reports. Suggestions use report text and categories, not a live AI service."}</p>
+              <div className="eyebrow">{t("boardEyebrow")}</div>
+              <h2>{filter === "lost" ? t("boardTitleLost") : filter === "all" ? t("boardTitleAll") : t("boardTitleFound")}</h2>
+              <p>{isSupabaseConfigured ? t("boardDescCloud") : t("boardDescDemo")}</p>
             </div>
             
           </div>
 
           <div className="toolbar">
-            <div className="filter-tabs" role="tablist" aria-label="Filter reports">
+            <div className="filter-tabs" role="tablist" aria-label={t("filterReports")}>
               {(["all", "lost", "found"] as const).map((value) => (
                 <button
                   key={value}
@@ -1147,60 +1190,60 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                   role="tab"
                   aria-selected={filter === value}
                 >
-                  {value === "all" ? "All reports" : value === "lost" ? "Lost items" : "Found items"}
+                  {value === "all" ? t("allReports") : value === "lost" ? t("lostItems") : t("foundItems")}
                 </button>
               ))}
             </div>
             <label className="search-box">
               <Search size={17} />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search items, places..." />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("searchItemsPlaces")} aria-label={t("searchLostAndFound")} />
               <span className="search-shortcut"><Filter size={13} /></span>
             </label>
-            <label className="category-control">Category
-              <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} aria-label="Filter by category">
-                <option value="all">All categories</option>
-                {categories.map((category) => <option key={category} value={category}>{category}</option>)}
+            <label className="category-control">{t("category")}
+              <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} aria-label={t("category")}>
+                <option value="all">{t("allCategories")}</option>
+                {categories.map((category) => <option key={category} value={category}>{categoryLabel(category, t)}</option>)}
               </select>
             </label>
-            <button className="refresh-reports-button" type="button" onClick={() => void loadItems()} disabled={loading} aria-label="Refresh reports">
+            <button className="refresh-reports-button" type="button" onClick={() => void loadItems()} disabled={loading} aria-label={t("refresh")}>
               <RefreshCw size={15} className={loading ? "refresh-icon spinning" : "refresh-icon"} />
-              <span>{loading ? "Refreshing" : "Refresh"}</span>
+              <span>{loading ? t("refreshing") : t("refresh")}</span>
             </button>
           </div>
 
           <div className="results-summary" aria-live="polite">
-            <span>{loading ? "Loading reports…" : `Showing ${filteredItems.length} matching reports from ${activeItems.length} loaded${hasMoreReports ? " · more reports available" : ""}`}</span>
+            <span>{loading ? t("loadingReports") : t("showingSummary").replace("{visible}", String(filteredItems.length)).replace("{total}", String(activeItems.length))}{!loading && hasMoreReports ? ` · ${t("moreReportsAvailable")}` : ""}</span>
             <div className="results-summary-actions">
               <button
                 className={showSavedOnly ? "saved-filter-button active" : "saved-filter-button"}
                 type="button"
                 aria-pressed={showSavedOnly}
                 onClick={() => setShowSavedOnly((current) => !current)}
-              ><Bookmark size={15} /> Saved reports <span>{savedItemIds.length}</span></button>
-              <label className="sort-control">Sort by
-                <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "newest" | "oldest" | "relevance")} aria-label="Sort reports">
-                  <option value="newest">Newest first</option>
-                  <option value="oldest">Oldest first</option>
-                  <option value="relevance" disabled={!search.trim()}>Best match</option>
+              ><Bookmark size={15} /> {t("savedReports")} <span>{savedItemIds.length}</span></button>
+              <label className="sort-control">{t("sortBy")}
+                <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "newest" | "oldest" | "relevance")} aria-label={t("sortBy")}>
+                  <option value="newest">{t("newestFirst")}</option>
+                  <option value="oldest">{t("oldestFirst")}</option>
+                  <option value="relevance" disabled={!search.trim()}>{t("bestMatch")}</option>
                 </select>
               </label>
               {(search || filter !== "found" || categoryFilter !== "all" || country !== "South Korea" || pickedRange.from || pickedRange.to || showSavedOnly) && (
-                <button className="clear-filters-button" type="button" onClick={resetReportFilters}>Reset filters</button>
+                <button className="clear-filters-button" type="button" onClick={resetReportFilters}>{t("resetFilters")}</button>
               )}
             </div>
           </div>
 
-          {error && <div className="alert alert-error" role="alert"><span>{error}</span><div className="alert-actions"><button type="button" onClick={() => void loadItems()} disabled={loading}>Try again</button><button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div></div>}
-          {notice && <div className="alert alert-success" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={16} /></button></div>}
+          {error && <div className="alert alert-error" role="alert"><span>{translateMessage(language, error)}</span><div className="alert-actions"><button type="button" onClick={() => void loadItems()} disabled={loading}>{t("tryAgain")}</button><button type="button" onClick={() => setError("")} aria-label={t("dismissError")}><X size={16} /></button></div></div>}
+          {notice && <div className="alert alert-success" role="status">{translateMessage(language, notice)}<button onClick={() => setNotice("")} aria-label={t("dismissMessage")}><X size={16} /></button></div>}
 
           {loading ? (
-            <div className="empty-state"><div className="loader" /><strong>Loading campus reports...</strong></div>
+            <div className="empty-state"><div className="loader" /><strong>{t("loadingCampus")}</strong></div>
           ) : filteredItems.length === 0 ? (
             <div className="empty-state">
               <span className="empty-icon"><Compass size={26} /></span>
-              <strong>{items.length === 0 ? "Your campus board is ready." : "No reports found."}</strong>
-              <p>{items.length === 0 ? "Be the first to post a lost or found item." : "Try another search or filter."}</p>
-              {items.length > 0 && <button className="empty-reset-button" type="button" onClick={resetReportFilters}>Clear search and filters</button>}
+              <strong>{items.length === 0 ? t("boardReady") : t("noReports")}</strong>
+              <p>{items.length === 0 ? t("firstPost") : t("trySearchFilter")}</p>
+              {items.length > 0 && <button className="empty-reset-button" type="button" onClick={resetReportFilters}>{t("clearSearchFilters")}</button>}
               
             </div>
           ) : (
@@ -1209,42 +1252,42 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                 const CategoryIcon = iconForCategory(item.category);
                 const possibleMatch = strongestOppositeMatch(item, activeItems);
                 const unclearTitle = isPlaceholderLikeTitle(item.title);
-                const displayTitle = unclearTitle ? "Needs a clearer item name" : item.title;
+                      const displayTitle = unclearTitle ? t("needsClearName") : item.title;
                 return (
                   <article className="item-card" key={item.id}>
                     <div className={item.item_type === "lost" ? "item-visual visual-lost" : "item-visual visual-found"}>
-                      <span className={item.item_type === "lost" ? "type-pill type-lost" : "type-pill type-found"}>{item.item_type === "lost" ? "LOST ITEM" : "FOUND ITEM"}</span>
-                      {possibleMatch && <span className="match-score-pill"><Sparkles size={12} /> Strong match · {possibleMatch.matchScore}/100</span>}
+                      <span className={item.item_type === "lost" ? "type-pill type-lost" : "type-pill type-found"}>{item.item_type === "lost" ? t("lostItem") : t("foundItem")}</span>
+                      {possibleMatch && <span className="match-score-pill"><Sparkles size={12} /> {t("strongMatch")} · {possibleMatch.matchScore}/100</span>}
                       {item.image_url && !unclearTitle && <img className="item-photo" src={item.image_url} alt={item.title} loading="lazy" onError={(event)=>{event.currentTarget.style.display="none";}}/>}
                       <CategoryIcon className="item-fallback-icon" size={48} strokeWidth={1.2} />
-                      <span className="visual-corner">{item.category}</span>
+                      <span className="visual-corner">{categoryLabel(item.category, t)}</span>
                     </div>
                     <div className="item-content">
-                      <div className="item-meta"><span><Clock3 size={13} /> {formatDateTime(item.occurred_at ?? item.created_at)}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
+                      <div className="item-meta"><span><Clock3 size={13} /> {formatDateTime(item.occurred_at ?? item.created_at, locale, t("recently"))}</span><span className="meta-dot">·</span><span>{item.campus}</span></div>
                       <h3>{displayTitle}</h3>
-                      {unclearTitle && <p className="report-quality-note">This title looks like a placeholder, so the photo is hidden until the report has a clearer item name.</p>}
+                      {unclearTitle && <p className="report-quality-note">{t("placeholderReportNote")}</p>}
                       <p className="item-location"><MapPin size={14} /> {item.location}</p>
                       {item.description && <p className="item-description">{item.description}</p>}
                       {possibleMatch && <div className="possible-match-note">
                         <Sparkles size={15} />
-                        <span><strong>Possible match:</strong> {possibleMatch.item_type} “{isPlaceholderLikeTitle(possibleMatch.title) ? "unclear item" : possibleMatch.title}” · {possibleMatch.matchScore}/100</span>
-                        <button type="button" onClick={() => void showMatches(item)}>Compare</button>
+                        <span><strong>{t("possibleMatchLabel")}:</strong> {possibleMatch.item_type === "lost" ? t("lostLabel") : t("foundLabel")} “{isPlaceholderLikeTitle(possibleMatch.title) ? t("needsClearName") : possibleMatch.title}” · {possibleMatch.matchScore}/100</span>
+                        <button type="button" aria-label={`${t("seePossibleMatches")}: ${item.title}`} onClick={() => void showMatches(item)}>{t("compare")}</button>
                       </div>}
                       <div className="item-footer">
-                        <span className="category-tag"><Tag size={12} /> {item.category}</span>
+                        <span className="category-tag"><Tag size={12} /> {categoryLabel(item.category, t)}</span>
                         <button
                           className={savedItemIds.includes(item.id) ? "save-report-button is-saved" : "save-report-button"}
                           type="button"
-                          aria-label={savedItemIds.includes(item.id) ? `Remove ${item.title} from saved reports` : `Save ${item.title} for later`}
+                          aria-label={`${savedItemIds.includes(item.id) ? t("removeSaved") : t("saveReport")}: ${item.title}`}
                           aria-pressed={savedItemIds.includes(item.id)}
                           onClick={() => toggleSavedItem(item.id)}
-                        ><Bookmark size={15} fill={savedItemIds.includes(item.id) ? "currentColor" : "none"} /> {savedItemIds.includes(item.id) ? "Saved" : "Save"}</button>
-                        <button className="match-link" onClick={() => void showMatches(item)}><ArrowRight size={15} /> {possibleMatch ? "Compare match" : "Find possible matches"}</button>
+                        ><Bookmark size={15} fill={savedItemIds.includes(item.id) ? "currentColor" : "none"} /> {savedItemIds.includes(item.id) ? t("saved") : t("save")}</button>
+                        <button className="match-link" aria-label={`${t("seePossibleMatches")}: ${item.title}`} onClick={() => void showMatches(item)}><ArrowRight size={15} /> {possibleMatch ? t("compareMatch") : t("findPossibleMatches")}</button>
                         {isSupabaseConfigured && currentUser && item.owner_id !== currentUser.id && item.owner_id && (
-                          <button className="match-link" type="button" onClick={() => openContact(item)}>Contact owner</button>
+                          <button className="match-link" type="button" onClick={() => openContact(item)}>{t("contactOwner")}</button>
                         )}
                       </div>
-                      {currentUser?.id === item.owner_id && <button className="resolve-link" onClick={() => void resolveItem(item)}>Mark resolved</button>}
+                      {currentUser?.id === item.owner_id && <button className="resolve-link" onClick={() => void resolveItem(item)}>{t("markResolved")}</button>}
                     </div>
                   </article>
                 );
@@ -1253,38 +1296,38 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           )}
           {!loading && hasMoreReports && <div className="load-more-wrap">
             <button className="button button-outline load-more-button" type="button" disabled={loadingMore} onClick={() => void loadItems(true)}>
-              {loadingMore ? "Loading more reports…" : "Load more reports"}
+              {loadingMore ? t("loadingMore") : t("loadMore")}
             </button>
-            <span>Search and filters apply to the reports loaded so far.</span>
+            <span>{t("loadedReportsNote")}</span>
           </div>}
           <div className="found-report-cta">
             <div>
-              <span className="eyebrow">HELP SOMEONE GET IT BACK</span>
-              <h3>Found something that belongs to someone else?</h3>
-              <p>Register the item so its owner can search for it and identify it.</p>
+              <span className="eyebrow">{t("foundSomethingCta")}</span>
+              <h3>{t("foundSomethingTitle")}</h3>
+              <p>{t("foundSomethingDescription")}</p>
             </div>
             <button className="button button-primary" type="button" onClick={() => openReport("found")}>
-              <Plus size={17} /> I found something — Report it <ArrowRight size={17} />
+              <Plus size={17} /> {t("reportFoundCta")} <ArrowRight size={17} />
             </button>
           </div>
         </section>
 
         <section className="community-promo">
           <div>
-            <div className="eyebrow">BE READY BEFORE YOU LOSE IT</div>
-            <h2>Register your valuables with FindIt AI.</h2>
-            <p>Keep a record of the belongings that matter. If something goes missing, you’ll have the details ready to help identify it.</p>
+            <div className="eyebrow">{t("promoEyebrow")}</div>
+            <h2>{t("promoTitle")}</h2>
+            <p>{t("promoDescription")}</p>
           </div>
-          <button className="button button-primary" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>Search items <ArrowRight size={17} /></button>
+          <button className="button button-primary" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>{t("navSearch")} <ArrowRight size={17} /></button>
         </section>
 
         <section className="how-section" id="how-it-works">
-          <div className="eyebrow">SEARCH. MATCH. RECONNECT.</div>
-          <h2>Lost & found, made simple.</h2>
+          <div className="eyebrow">{t("howSectionEyebrow")}</div>
+          <h2>{t("howSectionTitle")}</h2>
           <div className="how-grid">
-            <div className="how-card"><span className="how-number">01</span><span className="how-icon"><UploadCloud size={22} /></span><h3>Post a photo</h3><p>Share a photo and a few details about the item you lost or found.</p></div>
-            <div className="how-card"><span className="how-number">02</span><span className="how-icon"><Sparkles size={22} /></span><h3>Compare possible matches</h3><p>FindIt ranks opposite-type reports using item names, categories, campus and location details.</p></div>
-            <div className="how-card"><span className="how-number">03</span><span className="how-icon"><BadgeCheck size={22} /></span><h3>Verify & reconnect</h3><p>Check the details privately and arrange a safe handover.</p></div>
+            <div className="how-card"><span className="how-number">01</span><span className="how-icon"><UploadCloud size={22} /></span><h3>{t("postPhoto")}</h3><p>{t("postPhotoDescription")}</p></div>
+            <div className="how-card"><span className="how-number">02</span><span className="how-icon"><Sparkles size={22} /></span><h3>{t("compareMatches")}</h3><p>{t("compareMatchesDescription")}</p></div>
+            <div className="how-card"><span className="how-number">03</span><span className="how-icon"><BadgeCheck size={22} /></span><h3>{t("verifyReconnect")}</h3><p>{t("verifyReconnectDescription")}</p></div>
           </div>
         </section>
 
@@ -1292,51 +1335,51 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           <div className="community-overview-inner">
             <div className="community-overview-heading">
               <div>
-                <span className="eyebrow"><Globe2 size={14} /> YOUR COMMUNITY BOARD</span>
-                <h2 id="community-overview-title">Real reports. Useful next steps.</h2>
-                <p>Everything here comes from the active reports on this board. Browse the latest posts, then compare a possible match before arranging a handover.</p>
+                <span className="eyebrow"><Globe2 size={14} /> {t("communityBoardEyebrow")}</span>
+                <h2 id="community-overview-title">{t("communityOverviewTitle")}</h2>
+                <p>{t("communityOverviewDescription")}</p>
               </div>
               <div className="community-overview-count" aria-live="polite">
                 <strong>{loading ? "—" : activeItems.length}</strong>
-                <span>{loading ? "Loading reports" : activeItems.length === 1 ? "active report" : "active reports"}</span>
+                <span>{loading ? t("loadingReportsShort") : activeItems.length === 1 ? t("activeReport") : t("activeReports")}</span>
               </div>
             </div>
             <div className="community-overview-stats">
-              <div><span className="overview-stat-icon lost"><Search size={17} /></span><strong>{loading ? "—" : lostCount}</strong><span>People looking for lost items</span></div>
-              <div><span className="overview-stat-icon found"><Check size={17} /></span><strong>{loading ? "—" : foundCount}</strong><span>Items reported as found</span></div>
-              <div><span className="overview-stat-icon safe"><ShieldCheck size={17} /></span><strong>Private</strong><span>Contact details stay protected</span></div>
+              <div><span className="overview-stat-icon lost"><Search size={17} /></span><strong>{loading ? "—" : lostCount}</strong><span>{t("peopleLooking")}</span></div>
+              <div><span className="overview-stat-icon found"><Check size={17} /></span><strong>{loading ? "—" : foundCount}</strong><span>{t("foundReportsCount")}</span></div>
+              <div><span className="overview-stat-icon safe"><ShieldCheck size={17} /></span><strong>{t("private")}</strong><span>{t("contactProtected")}</span></div>
             </div>
             <div className="community-next-steps">
               <div className="next-step-card next-step-search">
                 <span className="next-step-icon"><Search size={18} /></span>
-                <span className="eyebrow">START WITH THE BOARD</span>
-                <h3>Look for the other side of the story.</h3>
-                <p>A lost report may pair with a found report. Compare the details before contacting anyone.</p>
-                <button type="button" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>Browse reports <ArrowRight size={15} /></button>
+                <span className="eyebrow">{t("startWithBoard")}</span>
+                <h3>{t("findOtherSide")}</h3>
+                <p>{t("compareBeforeContact")}</p>
+                <button type="button" onClick={() => document.getElementById("community-board")?.scrollIntoView({ behavior: "smooth" })}>{t("browseReports")} <ArrowRight size={15} /></button>
               </div>
               <div className="next-step-card next-step-match">
                 <span className="next-step-icon"><Sparkles size={18} /></span>
-                <span className="eyebrow">HOW MATCHES WORK</span>
-                <h3>Signals point to a lead, not a verdict.</h3>
-                <p>FindIt compares item names, category, campus, location and dates. Confirm distinctive details privately.</p>
-                <span className="next-step-footnote"><ShieldCheck size={14} /> Contact details remain private</span>
+                <span className="eyebrow">{t("howMatchesWork")}</span>
+                <h3>{t("leadNotVerdict")}</h3>
+                <p>{t("confirmDetailsPrivately")}</p>
+                <span className="next-step-footnote"><ShieldCheck size={14} /> {t("contactProtected")}</span>
               </div>
             </div>
-            <div className="community-safety-note"><ShieldCheck size={20} /><p><strong>Meet safely.</strong> Treat match suggestions as clues, verify a distinctive detail privately, and choose a public handover place. Never post passwords, full ID numbers or other sensitive details.</p></div>
+            <div className="community-safety-note"><ShieldCheck size={20} /><p><strong>{t("meetSafely")}</strong> {t("safetyCopy")}</p></div>
           </div>
         </section>
 
         <section className="faq-section" aria-labelledby="faq-title">
           <div className="faq-intro">
-            <span className="eyebrow">GOOD TO KNOW</span>
-            <h2 id="faq-title">A few helpful answers.</h2>
-            <p>FindIt AI helps people discover possible matches while keeping personal details protected.</p>
+            <span className="eyebrow">{t("goodToKnow")}</span>
+            <h2 id="faq-title">{t("faqTitle")}</h2>
+            <p>{t("faqIntro")}</p>
           </div>
           <div className="faq-list">
-            <details><summary>How do I report something I lost?</summary><p>Choose “I lost something”, add the item name, category, last-seen location and a photo, then submit your report.</p></details>
-            <details><summary>How are possible matches ranked?</summary><p>This browser demo compares item names, descriptions, categories, campus, country and location. It does not run an AI model or compare image contents.</p></details>
-            <details><summary>Can I report an item I found?</summary><p>Yes. Select “I found something” and include where and when you found it so its owner has useful clues.</p></details>
-            <details><summary>Is a visual match proof that an item is mine?</summary><p>No. A match is only a suggestion. Confirm distinctive details privately before arranging a safe handover.</p></details>
+            <details><summary>{t("howReportLost")}</summary><p>{t("howReportLostAnswer")}</p></details>
+            <details><summary>{t("howMatchesRanked")}</summary><p>{t("howMatchesRankedAnswer")}</p></details>
+            <details><summary>{t("canReportFound")}</summary><p>{t("canReportFoundAnswer")}</p></details>
+            <details><summary>{t("isMatchProof")}</summary><p>{t("isMatchProofAnswer")}</p></details>
           </div>
         </section>
       </main>
@@ -1344,61 +1387,61 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
       <footer className="site-footer">
         <div className="footer-main">
           <div className="footer-brand-column">
-            <a className="brand" href="#discover" aria-label="FindIt AI home"><span className="brand-mark"><MapPin size={20} fill="currentColor" /></span><span className="brand-word">FindIt <span className="brand-ai">AI</span></span></a>
-            <p>Helping campus communities bring lost belongings back to the people who matter.</p>
-            <span className="footer-status"><span className="live-dot" /> FindIt AI community platform</span>
+            <a className="brand" href="#discover" aria-label={t("home")}><span className="brand-mark"><MapPin size={20} fill="currentColor" /></span><span className="brand-word">FindIt <span className="brand-ai">AI</span></span></a>
+            <p>{t("footerDescription")}</p>
+            <span className="footer-status"><span className="live-dot" /> {t("communityPlatform")}</span>
           </div>
-          <div className="footer-column"><strong>For individuals</strong><a href="#community-board">Search items</a><button onClick={() => openReport("lost")}>Report a lost item</button><button onClick={() => openReport("found")}>Report a found item</button><a href="#how-it-works">How it works</a></div>
-          <div className="footer-column"><strong>For organizations</strong><a href="#organizations">Campus solutions</a><a href="#organizations">Events & venues</a><a href="#organizations">Community partnerships</a></div>
-          <div className="footer-column"><strong>FindIt AI</strong><a href="#discover">About the platform</a><a href="#faq-title">Help & FAQs</a><a href="#discover">Privacy-first design</a></div>
+          <div className="footer-column"><strong>{t("forIndividuals")}</strong><a href="#community-board">{t("navSearch")}</a><button onClick={() => openReport("lost")}>{t("reportLostItem")}</button><button onClick={() => openReport("found")}>{t("reportFoundItem")}</button><a href="#how-it-works">{t("navHow")}</a></div>
+          <div className="footer-column"><strong>{t("forOrganizations")}</strong><a href="#organizations">{t("campusSolutions")}</a><a href="#organizations">{t("eventsVenues")}</a><a href="#organizations">{t("partnerships")}</a></div>
+          <div className="footer-column"><strong>FindIt AI</strong><a href="#discover">{t("aboutPlatform")}</a><a href="#faq-title">{t("helpFaqs")}</a><a href="#discover">{t("privacyFirst")}</a></div>
         </div>
-        <div className="footer-bottom"><span>© {new Date().getFullYear()} FindIt AI. All rights reserved.</span><span>Designed for safer, simpler reunions.</span></div>
+        <div className="footer-bottom"><span>© {new Date().getFullYear()} FindIt AI. {t("footerCopyright")}</span><span>{t("footerSlogan")}</span></div>
       </footer>
 
       {showAuth && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAuth(false); }}>
-          <section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+          <section ref={authDialogRef} className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
             <div className="modal-header">
               <div>
   <div className="eyebrow">
-    <ShieldCheck size={13} /> {isSupabaseConfigured ? "SECURE ACCOUNT" : "LOCAL DEMO PROFILE"}
+    <ShieldCheck size={13} /> {isSupabaseConfigured ? t("secureAccount") : t("localDemoProfile")}
   </div>
 
   <h2 id="auth-title">
     {authMode === "login"
-      ? "Welcome back"
-      : isSupabaseConfigured ? "Create your account" : "Create a demo profile"}
+      ? t("authLoginTitle")
+      : isSupabaseConfigured ? t("authRegisterTitle") : t("authDemoTitle")}
   </h2>
 
   <p>
     {isSupabaseConfigured
-      ? "Your account is protected by Supabase Authentication. Use your email and a unique password."
-      : "This profile is stored in this browser only. It is not a shared or secure account."}
+      ? t("authCloudDescription")
+      : t("authDemoDescription")}
   </p>
 </div>
             </div>
-            {authError && <div className="alert alert-error" role="alert">{authError}</div>}
+            {authError && <div className="alert alert-error" role="alert">{translateMessage(language, authError)}</div>}
             <form className="report-form auth-form" onSubmit={submitAuth}>
               {authMode === "register" && (
-  <label className="field-label">Your country
+  <label className="field-label">{t("chooseCountry")}
     <select value={authCountry} onChange={(event) => setAuthCountry(event.target.value)}>
-      <option>South Korea</option><option>United States</option><option>United Kingdom</option><option>Uzbekistan</option><option>Japan</option><option>Canada</option><option>Australia</option><option>Germany</option><option>France</option><option>Singapore</option><option>United Arab Emirates</option>
+      {countryOptions.map(([name, flag]) => name !== "All countries" && <option key={name} value={name}>{flag}  {formatCountry(language, name)}</option>)}
     </select>
   </label>
 )}
 <label className="field-label">
-  Email address
+  {t("email")}
   <input
     type="email"
     required
     autoComplete="email"
     value={authEmail}
     onChange={(event) => setAuthEmail(event.target.value)}
-    placeholder="you@university.edu"
+    placeholder="name@university.edu"
   />
 </label>
               {isSupabaseConfigured ? (
-                <label className="field-label">Password
+                <label className="field-label">{t("password")}
                   <input
                     type="password"
                     required
@@ -1407,53 +1450,53 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                     autoComplete={authMode === "login" ? "current-password" : "new-password"}
                     value={authPassword}
                     onChange={(event) => setAuthPassword(event.target.value)}
-                    placeholder="At least 8 characters"
+                    placeholder={t("passwordHint")}
                   />
                 </label>
               ) : (
-                <p className="privacy-note">Demo mode only: no password is used and this profile cannot be shared across devices.</p>
+                <p className="privacy-note">{t("demoOnly")}</p>
               )}
-              <button className="button button-primary submit-button" type="submit" disabled={authBusy}>{authBusy ? "Please wait..." : authMode === "login" ? "Sign in" : "Create account"} <ArrowRight size={17} /></button>
+              <button className="button button-primary submit-button" type="submit" disabled={authBusy}>{authBusy ? t("wait") : authMode === "login" ? t("signIn") : t("createAccount")} <ArrowRight size={17} /></button>
             </form>
-            <p className="auth-switch">{authMode === "login" ? "New to FindIt AI?" : "Already have an account?"} <button onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthError(""); }}>{authMode === "login" ? "Create an account" : "Sign in"}</button></p>
+            <p className="auth-switch">{authMode === "login" ? t("newToFindIt") : t("alreadyHaveAccount")} <button onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthError(""); }}>{authMode === "login" ? t("switchToRegister") : t("signIn")}</button></p>
           </section>
         </div>
       )}
 
       {showReport && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowReport(false); }}>
-          <section className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
+          <section ref={reportDialogRef} className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
             <div className="modal-header">
-              <div><div className="eyebrow">CAMPUS COMMUNITY</div><h2 id="report-title">Create a report</h2><p>Give the community enough detail to help.</p></div>
-              <button className="icon-button" onClick={() => setShowReport(false)} aria-label="Close report form"><X size={20} /></button>
+              <div><div className="eyebrow">{t("reportModalEyebrow")}</div><h2 id="report-title">{t("createReport")}</h2><p>{t("reportPrompt")}</p></div>
+              <button className="icon-button" type="button" onClick={() => setShowReport(false)} aria-label={t("closeDialog")}><X size={20} /></button>
             </div>
             <div className="type-switch">
-              <button className={reportType === "lost" ? "type-option active-lost" : "type-option"} onClick={() => setReportType("lost")}><Search size={16} /> I lost this</button>
-              <button className={reportType === "found" ? "type-option active-found" : "type-option"} onClick={() => setReportType("found")}><Check size={16} /> I found this</button>
+              <button className={reportType === "lost" ? "type-option active-lost" : "type-option"} type="button" onClick={() => setReportType("lost")}><Search size={16} /> {t("lostToggle")}</button>
+              <button className={reportType === "found" ? "type-option active-found" : "type-option"} type="button" onClick={() => setReportType("found")}><Check size={16} /> {t("foundToggle")}</button>
             </div>
             <form onSubmit={submitReport} className="report-form">
-              {error && <div className="alert alert-error" role="alert">{error}</div>}
-              <label className="field-label">Item name<input required minLength={2} maxLength={120} value={form.title} onChange={(event) => updateForm("title", event.target.value)} placeholder="e.g. Black leather wallet" /><span className="field-hint">Use the name someone would recognize, not a test word.</span></label>
+              {error && <div className="alert alert-error" role="alert">{translateMessage(language, error)}</div>}
+              <label className="field-label">{t("itemName")}<input required minLength={2} maxLength={120} value={form.title} onChange={(event) => updateForm("title", event.target.value)} placeholder={t("itemExample")} /><span className="field-hint">{t("titleHint")}</span></label>
               <div className="form-row">
-                <label className="field-label">Category<select value={form.category} onChange={(event) => updateForm("category", event.target.value)}><option>Electronics</option><option>Accessories</option><option>Documents</option><option>Books</option><option>Clothing</option><option>Personal item</option><option>Other</option></select><ChevronDown className="select-chevron" size={15} /></label>
-                <label className="field-label">Campus<input required minLength={2} maxLength={120} value={form.campus} onChange={(event) => updateForm("campus", event.target.value)} /></label>
+                <label className="field-label">{t("category")}<select value={form.category} onChange={(event) => updateForm("category", event.target.value)}>{["Electronics", "Accessories", "Documents", "Books", "Clothing", "Personal item", "Other"].map((value) => <option key={value} value={value}>{categoryLabel(value, t)}</option>)}</select><ChevronDown className="select-chevron" size={15} /></label>
+                <label className="field-label">{t("campus")}<input required minLength={2} maxLength={120} value={form.campus} onChange={(event) => updateForm("campus", event.target.value)} /></label>
               </div>
               <label className="field-label event-date-field">
-                <span>{reportType === "lost" ? "Date you lost this item" : "Date you found this item"}</span>
+                <span>{reportType === "lost" ? t("dateLost") : t("dateFound")}</span>
                 <input
                   type="date"
                   required
                   max={toLocalDateTimeInput().slice(0, 10)}
                   value={form.occurred_at.slice(0, 10)}
                   onChange={(event) => updateForm("occurred_at", event.target.value ? `${event.target.value}T${form.occurred_at.slice(11, 16) || "12:00"}` : form.occurred_at)}
-                  aria-label={reportType === "lost" ? "Date you lost this item" : "Date you found this item"}
+                  aria-label={reportType === "lost" ? t("dateLost") : t("dateFound")}
                 />
               </label>
-              <div className="field-label"><span>Where was it {reportType === "lost" ? "last seen" : "found"}? <span className="required-label">Choose on map</span></span><GoogleMapPicker country={country} value={selectedLocation} onChange={setSelectedLocation} /></div>
-              <label className="field-label">Additional details <span className="optional-label">Optional</span><textarea maxLength={1000} rows={3} value={form.description} onChange={(event) => updateForm("description", event.target.value)} placeholder="Color, brand, or other helpful details..." /></label>
-              <label className="field-label">Item photo <span className="required-label">Required</span>
+              <div className="field-label"><span>{t("locationQuestion").replace("{action}", reportType === "lost" ? t("lastSeen") : t("foundAt"))} <span className="required-label">{t("chooseOnMap")}</span></span><GoogleMapPicker country={country} language={language} value={selectedLocation} onChange={setSelectedLocation} /></div>
+              <label className="field-label">{t("details")} <span className="optional-label">{t("optional")}</span><textarea maxLength={1000} rows={3} value={form.description} onChange={(event) => updateForm("description", event.target.value)} placeholder={t("detailPlaceholder")} /></label>
+              <label className="field-label">{t("photo")} <span className="required-label">{t("required")}</span>
                 <span className="upload-box">
-                  {previewUrl ? <img src={previewUrl} alt="Selected item preview" className="upload-preview" /> : <span className="upload-placeholder"><UploadCloud size={25} /><strong>Choose an image</strong><small>JPG, PNG or WEBP · up to 5 MB</small></span>}
+                  {previewUrl ? <img src={previewUrl} alt={t("imagePreview")} className="upload-preview" /> : <span className="upload-placeholder"><UploadCloud size={25} /><strong>{t("chooseImage")}</strong><small>{t("imageLimits")}</small></span>}
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -1483,9 +1526,9 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
                   />
                 </span>
               </label>
-              <p className="privacy-note"><ShieldCheck size={15} /> {isSupabaseConfigured ? "Photos are uploaded to the shared FindIt AI photo bucket." : "Photos are stored in this browser only."} Avoid including personal contact details or sensitive information in photos or descriptions.</p>
-              {!currentUser && <p className="map-status map-error" role="status">Please sign in before submitting a report.</p>}
-              <button className="button button-primary submit-button" type="submit" disabled={submitting}>{submitting ? "Submitting report..." : "Submit report"} <ArrowRight size={17} /></button>
+              <p className="privacy-note"><ShieldCheck size={15} /> {isSupabaseConfigured ? t("photoCloud") : t("photoLocal")} {t("photoPrivacy")}</p>
+              {!currentUser && <p className="map-status map-error" role="status">{t("signInBeforeReport")}</p>}
+              <button className="button button-primary submit-button" type="submit" disabled={submitting}>{submitting ? t("submitting") : t("submitReport")} <ArrowRight size={17} /></button>
             </form>
           </section>
         </div>
@@ -1493,25 +1536,25 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       {matchesFor && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMatchesFor(null); }}>
-          <section className="modal matches-modal" role="dialog" aria-modal="true" aria-labelledby="matches-title">
+          <section ref={matchesDialogRef} className="modal matches-modal" role="dialog" aria-modal="true" aria-hidden={Boolean(contactItem) || undefined} aria-labelledby="matches-title">
             
 <div className="modal-header">
   <div>
     <div className="eyebrow">
-      <Search size={13} /> LOCAL TEXT MATCHING
+      <Search size={13} /> {t("matchingType")}
     </div>
 
-    <h2 id="matches-title">Possible matches</h2>
+    <h2 id="matches-title">{t("possibleMatches")}</h2>
 
     <p>
-      For "{matchesFor.title}" · {matchesFor.item_type} report
+      {t(matchesFor.item_type === "lost" ? "matchesForLost" : "matchesForFound").replace("{title}", matchesFor.title)}
     </p>
   </div>
 
   <button
     className="icon-button"
     onClick={() => setMatchesFor(null)}
-    aria-label="Close matches"
+    aria-label={t("closeDialog")}
   >
     <X size={20} />
   </button>
@@ -1522,10 +1565,9 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     <span className="empty-icon">
       <Search size={24} />
     </span>
-    <strong>No strong matches yet</strong>
+    <strong>{t("noStrongMatches")}</strong>
     <p>
-      Try adding more details or check again when new
-      reports are available.
+      {t("addMoreDetails")}
     </p>
   </div>
 ) : (
@@ -1540,7 +1582,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           <strong>{match.title}</strong>
 
           <span>
-            {match.item_type} · {match.category}
+            {match.item_type === "lost" ? t("lostLabel") : t("foundLabel")} · {categoryLabel(match.category, t)}
           </span>
 
           <small>
@@ -1549,14 +1591,14 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           </small>
 
           <small>
-            {match.matchReasons.join(" · ")}
+            {match.matchReasons.map((reason) => translateMatchReason(language, reason)).join(" · ")}
           </small>
         </div>
 
         <div className="similarity">
           <strong>{match.matchScore}/100</strong>
-          <span>match points</span>
-          {match.owner_id !== currentUser?.id && <button className="match-link" type="button" onClick={() => openContact(match)}>Contact owner</button>}
+          <span>{t("matchPoints")}</span>
+          {match.owner_id !== currentUser?.id && <button className="match-link" type="button" onClick={() => openContact(match)}>{t("contactOwner")}</button>}
         </div>
       </div>
     ))}
@@ -1565,9 +1607,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
 <p className="match-disclaimer">
   <ShieldCheck size={15} />
-  Suggestions use report text, category, map distance and report dates.
-  This is not AI or image recognition, and a match does
-  not prove ownership.
+  {t("matchDisclaimer")}
 </p>
 
           </section>
@@ -1575,17 +1615,17 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
       )}
       {contactItem && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setContactItem(null); }}>
-          <section className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="contact-title">
+          <section ref={contactDialogRef} className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="contact-title">
             <div className="modal-header">
-              <div><div className="eyebrow">PRIVATE CONTACT REQUEST</div><h2 id="contact-title">Contact the report owner</h2><p>{contactItem.title} · {contactItem.campus}</p></div>
-              <button className="icon-button" type="button" onClick={() => setContactItem(null)} aria-label="Close contact form"><X size={20}/></button>
+              <div><div className="eyebrow">{t("contactEyebrow")}</div><h2 id="contact-title">{t("contactTitle")}</h2><p>{contactItem.title} · {contactItem.campus}</p></div>
+              <button className="icon-button" type="button" onClick={() => setContactItem(null)} aria-label={t("closeDialog")}><X size={20}/></button>
             </div>
             <form className="report-form" onSubmit={sendContactRequest}>
-              <label className="field-label">Your message
-                <textarea minLength={10} maxLength={1200} required rows={5} value={contactMessage} onChange={(event) => setContactMessage(event.target.value)} placeholder="Explain why you think this may be a match. Do not share sensitive personal information." />
+              <label className="field-label">{t("yourMessage")}
+                <textarea minLength={10} maxLength={1200} required rows={5} value={contactMessage} onChange={(event) => setContactMessage(event.target.value)} placeholder={t("contactPlaceholder")} />
               </label>
-              <p className="privacy-note"><ShieldCheck size={15}/> Your email address is not shown publicly. Only the report owner can read this private request.</p>
-              <button className="button button-primary submit-button" type="submit" disabled={contactBusy}>{contactBusy ? "Sending..." : "Send private request"} <ArrowRight size={17}/></button>
+              <p className="privacy-note"><ShieldCheck size={15}/> {t("contactPrivacy")}</p>
+              <button className="button button-primary submit-button" type="submit" disabled={contactBusy}>{contactBusy ? t("sending") : t("sendPrivateRequest")} <ArrowRight size={17}/></button>
             </form>
           </section>
         </div>
@@ -1593,36 +1633,37 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       {showInbox && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowInbox(false); }}>
-          <section className="modal matches-modal" role="dialog" aria-modal="true" aria-labelledby="inbox-title">
+          <section ref={inboxDialogRef} className="modal matches-modal" role="dialog" aria-modal="true" aria-labelledby="inbox-title">
             <div className="modal-header">
-              <div><div className="eyebrow">PRIVATE MESSAGES</div><h2 id="inbox-title">Your inbox</h2><p>Requests about your reports and replies to requests you sent.</p></div>
+              <div><div className="eyebrow">{t("privateMessages")}</div><h2 id="inbox-title">{t("inboxTitle")}</h2><p>{t("inboxDescription")}</p></div>
               <div className="row" style={{ gap: "8px" }}>
                 <button className="button button-outline button-small" type="button" onClick={() => {
                   if (backendSession && currentUser) {
                     void listContactRequests(currentUser.id, backendSession.access_token).then(setContactRequests).catch((err) => setError(err instanceof Error ? err.message : "Could not refresh inbox."));
                   }
-                }}>Refresh</button>
-                <button className="icon-button" type="button" onClick={() => setShowInbox(false)} aria-label="Close inbox"><X size={20}/></button>
+                }}>{t("refreshInbox")}</button>
+                <button className="icon-button" type="button" onClick={() => setShowInbox(false)} aria-label={t("closeDialog")}><X size={20}/></button>
               </div>
             </div>
             {contactRequests.length === 0 ? (
-              <div className="empty-state compact"><strong>No contact requests yet</strong><p>When someone contacts you about a report, it will appear here.</p></div>
+              <div className="empty-state compact"><strong>{t("noContactRequests")}</strong><p>{t("inboxEmptyHint")}</p></div>
             ) : (
               <div className="match-results">
                 {contactRequests.map((request) => {
                   const received = request.owner_id === currentUser?.id;
                   const relatedItem = items.find((item) => item.id === request.item_id);
+                  const statusLabel = request.status === "pending" ? t("pending") : request.status === "accepted" ? t("accepted") : t("declined");
                   return (
                     <article className="match-result" key={request.id}>
                       <div className="match-result-info">
-                        <strong>{received ? "Request about your report" : "Your sent request"}{relatedItem ? `: ${relatedItem.title}` : ""}</strong>
-                        <span>{request.status.toUpperCase()} · {new Date(request.created_at).toLocaleString()}</span>
+                        <strong>{received ? t("incomingRequest") : t("sentRequest")}{relatedItem ? `: ${relatedItem.title}` : ""}</strong>
+                        <span>{statusLabel} · {new Date(request.created_at).toLocaleString(locale)}</span>
                         <p>{request.message}</p>
-                        {request.owner_reply && <small>Owner reply: {request.owner_reply}</small>}
+                        {request.owner_reply && <small>{t("ownerReply")}: {request.owner_reply}</small>}
                         {received && request.status === "pending" && (
                           <div className="form-row">
-                            <button className="button button-primary button-small" type="button" disabled={contactBusy} onClick={() => void updateContactRequest(request, "accepted")}>Accept</button>
-                            <button className="button button-outline button-small" type="button" disabled={contactBusy} onClick={() => void updateContactRequest(request, "declined")}>Decline</button>
+                            <button className="button button-primary button-small" type="button" disabled={contactBusy} onClick={() => void updateContactRequest(request, "accepted")}>{t("accept")}</button>
+                            <button className="button button-outline button-small" type="button" disabled={contactBusy} onClick={() => void updateContactRequest(request, "declined")}>{t("decline")}</button>
                           </div>
                         )}
                       </div>
