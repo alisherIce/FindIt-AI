@@ -22,6 +22,10 @@ https://alisherice.github.io/FindIt-AI/
 - Private in-app contact requests with the inbox refreshing while the page is open.
 - A local-only demo mode remains available as a fallback.
 
+## Languages and accessibility
+
+The interface can be switched between English, Uzbek, Korean and Russian. The selection is remembered in the current browser and applies to navigation, forms, status messages, match explanations, country names, dates and map search results. The main report content is written by community members and stays in the language they entered; the app does not automatically translate user-submitted titles or descriptions. Keyboard users can jump directly to the main content, and the language selector and key controls have accessible labels and focus styles.
+
 ## How matching works
 
 The current match suggestions are a deterministic heuristic, not a live AI, computer-vision or machine-learning model. For each report, the app considers active reports of the opposite type (lost versus found), ignores common short words, and scores:
@@ -47,7 +51,7 @@ When reports share no distinctive item detail, their score stays below the sugge
 
 Guest saves remain local to the browser. Signed-in saves use the `saved_reports` table and sync across browsers after the migration has been applied; until then, they continue to work locally.
 
-The main interface is in `frontend/src/App.tsx`. Match scoring and normalization live in `frontend/src/lib/matching.ts`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
+The main interface and matching flow are in `frontend/src/App.tsx`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
 
 ## Cloud backend
 
@@ -57,7 +61,7 @@ The Supabase project has been provisioned. The base database and contact-request
 - Database tables: `items`, `item_contact_requests`, and (after applying the new migration) `saved_reports`
 - Row-level security: enabled on all tables; saved reports are private to their owner
 - Storage bucket: `item-photos`
-- Frontend production configuration: local `.env.production` file or GitHub Actions secrets
+- Frontend production configuration: `frontend/.env.production`
 
 The browser bundle uses only the Supabase **publishable** key. It is designed to be public; access to records and uploads is enforced by database and storage RLS policies. Never add a Supabase secret/service-role key to the frontend.
 
@@ -131,6 +135,7 @@ FindIt-AI/
 │       │   ├── DateRangePicker.tsx
 │       │   └── GoogleMapPicker.tsx
 │       ├── lib/
+│       │   ├── i18n.ts
 │       │   ├── matching.test.mjs
 │       │   ├── matching.ts
 │       │   └── supabase.ts
