@@ -191,6 +191,8 @@ const TRANSLATIONS = {
   submitting: ["Submitting report...", "E’lon yuborilmoqda…", "게시물 등록 중…", "Отправка объявления…"],
   submitReport: ["Submit report", "E’lonni yuborish", "게시물 등록", "Опубликовать"],
   possibleMatches: ["Possible matches", "Mos kelishi mumkin bo‘lganlar", "비슷한 물건", "Возможные совпадения"],
+  matchesForLost: ["Matches for lost item “{title}”", "Yo‘qolgan “{title}” buyumi uchun mosliklar", "분실한 “{title}”에 대한 일치 결과", "Совпадения для потерянной вещи «{title}»"],
+  matchesForFound: ["Matches for found item “{title}”", "Topilgan “{title}” buyumi uchun mosliklar", "습득한 “{title}”에 대한 일치 결과", "Совпадения для найденной вещи «{title}»"],
   matchingType: ["EXPLAINABLE TEXT MATCHING", "TUSHUNTIRILADIGAN MATNLI MOSLIK", "설명 가능한 텍스트 일치", "ОБЪЯСНИМОЕ СРАВНЕНИЕ ТЕКСТА"],
   possibleMatchLabel: ["Possible match", "Mumkin bo‘lgan moslik", "가능한 일치", "Возможное совпадение"],
   compare: ["Compare", "Solishtirish", "비교", "Сравнить"],
@@ -370,6 +372,8 @@ const TRANSLATIONS = {
   couldNotUpdateRequest: ["Could not update this request.", "So‘rovni yangilab bo‘lmadi.", "요청을 업데이트하지 못했습니다.", "Не удалось обновить запрос."],
   couldNotResolveReport: ["Could not resolve this report.", "E’lonni hal qilib bo‘lmadi.", "게시물을 해결됨으로 표시하지 못했습니다.", "Не удалось отметить объявление как решённое."],
 } as const;
+
+export const TRANSLATION_KEYS = Object.keys(TRANSLATIONS) as TranslationKey[];
 
 const LANGUAGE_INDEX: Record<LanguageCode, number> = { en: 0, uz: 1, ko: 2, ru: 3 };
 const COUNTRY_CODES: Record<string, string> = {
