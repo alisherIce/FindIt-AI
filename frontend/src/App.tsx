@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import GoogleMapPicker from "./components/GoogleMapPicker";
 import DateRangePicker, { type DateRangeValue } from "./components/DateRangePicker";
 import {
@@ -19,6 +19,7 @@ import {
   type LanguageCode,
   type TranslationKey,
 } from "./lib/i18n";
+import { readLocalValue, removeLocalValue, writeLocalValue } from "./lib/storage";
 import {
   BackendSession,
   createBackendItem,
@@ -269,24 +270,106 @@ function createDemoItems(): Item[] {
   }));
 }
 
+function useDialogAccessibility(isOpen: boolean, onClose: () => void) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+
+    const previouslyFocused = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const focusableSelector = [
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      "[tabindex]:not([tabindex='-1'])",
+    ].join(",");
+    const getFocusableElements = () => Array.from(
+      dialog.querySelectorAll<HTMLElement>(focusableSelector)
+    ).filter((element) => (
+      !element.hasAttribute("hidden") &&
+      element.getAttribute("aria-hidden") !== "true" &&
+      getComputedStyle(element).visibility !== "hidden" &&
+      element.getClientRects().length > 0
+    ));
+
+    const focusable = getFocusableElements();
+    if (focusable.length > 0) focusable[0].focus();
+    else {
+      dialog.tabIndex = -1;
+      dialog.focus();
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('.modal[aria-modal="true"]'));
+      if (openDialogs[openDialogs.length - 1] !== dialog) return;
+
+      if (event.key === "Escape") {
+        // Let nested pickers such as the date calendar close before their parent dialog.
+        if (dialog.querySelector('[role="dialog"]')) return;
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+      const currentFocusable = getFocusableElements();
+      if (currentFocusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = currentFocusable[0];
+      const last = currentFocusable[currentFocusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, [isOpen]);
+
+  return dialogRef;
+}
+
+function initialLanguage(): LanguageCode {
+  const savedLanguage = readLocalValue("findit_language");
+  if (LANGUAGES.some((entry) => entry.code === savedLanguage)) {
+    return savedLanguage as LanguageCode;
+  }
+
+  const browserLanguage = typeof navigator === "undefined" ? "en" : navigator.language.split("-")[0].toLowerCase();
+  return LANGUAGES.find((entry) => entry.code === browserLanguage)?.code ?? "en";
+}
+
 export default function App() {
-  const [language, setLanguage] = useState<LanguageCode>(() => {
-    const savedLanguage = localStorage.getItem("findit_language");
-    return LANGUAGES.some((entry) => entry.code === savedLanguage)
-      ? savedLanguage as LanguageCode
-      : "en";
-  });
+  const [language, setLanguage] = useState<LanguageCode>(initialLanguage);
   const t = (key: TranslationKey) => translate(language, key);
   const locale = localeFor(language);
   useEffect(() => {
-    localStorage.setItem("findit_language", language);
+    writeLocalValue("findit_language", language);
     document.documentElement.lang = language;
     document.title = translate(language, "pageTitle");
     document.querySelector('meta[name="description"]')?.setAttribute("content", translate(language, "pageDescription"));
   }, [language]);
 
   const [items, setItems] = useState<Item[]>([]);
-  const [token, setToken] = useState(() => localStorage.getItem(DEMO_SESSION_KEY) ?? "");
+  const [token, setToken] = useState(() => readLocalValue(DEMO_SESSION_KEY) ?? "");
   const [backendSession, setBackendSession] = useState<BackendSession | null>(null);
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [showAuth, setShowAuth] = useState(false);
@@ -317,10 +400,15 @@ export default function App() {
   const [matchesFor, setMatchesFor] = useState<Item | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   const [notice, setNotice] = useState("");
-  const [country, setCountry] = useState(() => localStorage.getItem("findit_profile_country") || "South Korea");
+  const authDialogRef = useDialogAccessibility(showAuth, () => setShowAuth(false));
+  const reportDialogRef = useDialogAccessibility(showReport, () => setShowReport(false));
+  const matchesDialogRef = useDialogAccessibility(Boolean(matchesFor), () => setMatchesFor(null));
+  const contactDialogRef = useDialogAccessibility(Boolean(contactItem), () => setContactItem(null));
+  const inboxDialogRef = useDialogAccessibility(showInbox, () => setShowInbox(false));
+  const [country, setCountry] = useState(() => readLocalValue("findit_profile_country") || "South Korea");
   const [selectedLocation, setSelectedLocation] = useState<{address:string;latitude:number;longitude:number}|null>(null);
   const [authCountry, setAuthCountry] = useState("South Korea");
-  useEffect(() => { localStorage.setItem("findit_profile_country", country); }, [country]);
+  useEffect(() => { writeLocalValue("findit_profile_country", country); }, [country]);
   const [showResultsFilters, setShowResultsFilters] = useState(false);
   const [pickedRange, setPickedRange] = useState<DateRangeValue>({});
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "relevance">("newest");
@@ -329,7 +417,7 @@ export default function App() {
   const savedStorageKey = `findit_saved_reports:${currentUser?.id ?? "guest"}`;
   useEffect(() => {
     try {
-      const stored: unknown = JSON.parse(localStorage.getItem(savedStorageKey) ?? "[]");
+      const stored: unknown = JSON.parse(readLocalValue(savedStorageKey) ?? "[]");
       setSavedItemIds(Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string") : []);
     } catch {
       setSavedItemIds([]);
@@ -340,7 +428,7 @@ export default function App() {
     const wasSaved = savedItemIds.includes(itemId);
     const next = wasSaved ? savedItemIds.filter((id) => id !== itemId) : [...savedItemIds, itemId];
     setSavedItemIds(next);
-    try { localStorage.setItem(savedStorageKey, JSON.stringify(next)); } catch { /* Keep the current page state even if storage is full. */ }
+    writeLocalValue(savedStorageKey, JSON.stringify(next));
     if (!isSupabaseConfigured || !backendSession || !currentUser) return;
     try {
       if (wasSaved) await removeSavedReportForUser(currentUser.id, itemId, backendSession.access_token);
@@ -367,14 +455,14 @@ export default function App() {
           return [...byId.values()];
         });
       } else {
-        const stored = localStorage.getItem(DEMO_ITEMS_KEY);
+        const stored = readLocalValue(DEMO_ITEMS_KEY);
         if (stored) {
           const parsed: unknown = JSON.parse(stored);
           if (!Array.isArray(parsed)) throw new Error("Saved reports have an unsupported format.");
           setItems(parsed as Item[]);
         } else {
           const samples = createDemoItems();
-          localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(samples));
+          writeLocalValue(DEMO_ITEMS_KEY, JSON.stringify(samples));
           setItems(samples);
         }
         setHasMoreReports(false);
@@ -415,17 +503,17 @@ export default function App() {
 
       loadItems();
       try {
-        const sessionId = localStorage.getItem(DEMO_SESSION_KEY);
-        const storedUsers: unknown = JSON.parse(localStorage.getItem(DEMO_USERS_KEY) ?? "[]");
+        const sessionId = readLocalValue(DEMO_SESSION_KEY);
+        const storedUsers: unknown = JSON.parse(readLocalValue(DEMO_USERS_KEY) ?? "[]");
         const users = Array.isArray(storedUsers) ? storedUsers as DemoUser[] : [];
         const user = users.find((entry) => entry.id === sessionId);
         if (user) setCurrentUser({ id: user.id, email: user.email });
         else {
-          localStorage.removeItem(DEMO_SESSION_KEY);
+          removeLocalValue(DEMO_SESSION_KEY);
           setToken("");
         }
       } catch {
-        localStorage.removeItem(DEMO_SESSION_KEY);
+        removeLocalValue(DEMO_SESSION_KEY);
         setToken("");
         setCurrentUser(null);
       }
@@ -445,7 +533,7 @@ export default function App() {
       if (event.key === DEMO_SESSION_KEY && !isSupabaseConfigured) {
         const sessionId = event.newValue;
         try {
-          const users: DemoUser[] = JSON.parse(localStorage.getItem(DEMO_USERS_KEY) ?? "[]");
+          const users: DemoUser[] = JSON.parse(readLocalValue(DEMO_USERS_KEY) ?? "[]");
           const user = users.find((entry) => entry.id === sessionId);
           setCurrentUser(user ? { id: user.id, email: user.email } : null);
           setToken(sessionId ?? "");
@@ -518,7 +606,7 @@ useEffect(() => {
     try {
       const [remoteIds, rawLocal] = await Promise.all([
         listSavedReportIds(currentUser.id, backendSession.access_token),
-        Promise.resolve(localStorage.getItem(savedStorageKey))
+        Promise.resolve(readLocalValue(savedStorageKey))
       ]);
       const parsed: unknown = JSON.parse(rawLocal ?? "[]");
       const localIds = Array.isArray(parsed)
@@ -527,7 +615,7 @@ useEffect(() => {
       const mergedIds = [...new Set([...remoteIds, ...localIds])];
       if (cancelled) return;
       setSavedItemIds(mergedIds);
-      localStorage.setItem(savedStorageKey, JSON.stringify(mergedIds));
+      writeLocalValue(savedStorageKey, JSON.stringify(mergedIds));
       const remoteSet = new Set(remoteIds);
       await Promise.all(localIds.filter((id) => !remoteSet.has(id)).map((id) =>
         saveReportForUser(currentUser.id, id, backendSession.access_token)
@@ -671,10 +759,10 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
   try {
     const email = authEmail.trim().toLowerCase();
     if (!email) throw new Error("Please enter your email.");
-    const chosenCountry = authMode === "register" ? authCountry : (localStorage.getItem(`findit_profile_country:${email}`) || country);
+    const chosenCountry = authMode === "register" ? authCountry : (readLocalValue(`findit_profile_country:${email}`) || country);
     setCountry(chosenCountry);
-    localStorage.setItem("findit_profile_country", chosenCountry);
-    localStorage.setItem(`findit_profile_country:${email}`, chosenCountry);
+    writeLocalValue("findit_profile_country", chosenCountry);
+    writeLocalValue(`findit_profile_country:${email}`, chosenCountry);
 
     if (isSupabaseConfigured) {
       if (authPassword.length < 8) throw new Error("Use a password with at least 8 characters.");
@@ -696,13 +784,13 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
         setBackendSession(session);
         setToken(session.access_token);
         setCurrentUser({ id: session.user.id, email: session.user.email ?? email });
-        const savedCountry = session.user.user_metadata?.country || localStorage.getItem("findit_profile_country:" + email) || country;
+        const savedCountry = session.user.user_metadata?.country || readLocalValue("findit_profile_country:" + email) || country;
         setCountry(savedCountry);
-        localStorage.setItem("findit_profile_country:" + email, savedCountry);
+        writeLocalValue("findit_profile_country:" + email, savedCountry);
         setNotice("You are signed in to FindIt AI.");
       }
     } else {
-      const users: DemoUser[] = JSON.parse(localStorage.getItem(DEMO_USERS_KEY) ?? "[]");
+      const users: DemoUser[] = JSON.parse(readLocalValue(DEMO_USERS_KEY) ?? "[]");
       let user = users.find((entry) => entry.email.toLowerCase() === email);
       if (authMode === "register") {
         if (user) throw new Error("A demo profile with this email already exists.");
@@ -711,8 +799,8 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
       } else if (!user) {
         throw new Error("No local profile exists. Create a demo profile first.");
       }
-      localStorage.setItem(DEMO_USERS_KEY, JSON.stringify(users));
-      localStorage.setItem(DEMO_SESSION_KEY, user.id);
+      writeLocalValue(DEMO_USERS_KEY, JSON.stringify(users));
+      writeLocalValue(DEMO_SESSION_KEY, user.id);
       setToken(user.id);
       setCurrentUser({ id: user.id, email: user.email });
       setNotice(authMode === "register"
@@ -740,11 +828,11 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
         await signOutFromBackend();
         setBackendSession(null);
       } else {
-        localStorage.removeItem(DEMO_SESSION_KEY);
+        removeLocalValue(DEMO_SESSION_KEY);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "The server could not revoke the session; this browser has still been signed out.");
-      if (isSupabaseConfigured) localStorage.removeItem("findit_supabase_session");
+      if (isSupabaseConfigured) removeLocalValue("findit_supabase_session");
     } finally {
       setToken("");
       setCurrentUser(null);
@@ -821,7 +909,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
         created_at: new Date().toISOString()
       };
       const nextItems = [nextItem, ...items];
-      localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
+      writeLocalValue(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
       setItems(nextItems);
       setNotice("Demo report saved in this browser. Add Supabase settings to publish it for everyone.");
     }
@@ -857,6 +945,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     if (!isSupabaseConfigured || !backendSession || !currentUser) {
       setNotice("Secure contact requests need a signed-in account in cloud mode.");
       if (!currentUser) {
+        setMatchesFor(null);
         setAuthError("");
         setAuthMode("login");
         setShowAuth(true);
@@ -923,7 +1012,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
         setItems((current) => current.filter((entry) => entry.id !== item.id));
       } else {
         const nextItems = items.map((entry) => entry.id === item.id ? { ...entry, status: "resolved" } : entry);
-        localStorage.setItem(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
+        writeLocalValue(DEMO_ITEMS_KEY, JSON.stringify(nextItems));
         setItems(nextItems);
       }
       setNotice("Your report was marked as resolved.");
@@ -946,9 +1035,9 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
           <a href="#organizations">{t("navOrganizations")}</a>
         </nav>
         <div className="topbar-right">
-          <label className="language-switcher">
+          <label className="language-switcher" title={t("language")}>
             <Globe2 size={15} aria-hidden="true" />
-            <span className="sr-only">{t("language")}</span>
+            <span className="language-switcher-label" aria-hidden="true">{t("language")}</span>
             <select value={language} aria-label={t("language")} onChange={(event) => setLanguage(event.target.value as LanguageCode)}>
               {LANGUAGES.map((entry) => <option key={entry.code} value={entry.code}>{entry.label}</option>)}
             </select>
@@ -1311,7 +1400,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       {showAuth && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAuth(false); }}>
-          <section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+          <section ref={authDialogRef} className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
             <div className="modal-header">
               <div>
   <div className="eyebrow">
@@ -1376,7 +1465,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       {showReport && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowReport(false); }}>
-          <section className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
+          <section ref={reportDialogRef} className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
             <div className="modal-header">
               <div><div className="eyebrow">{t("reportModalEyebrow")}</div><h2 id="report-title">{t("createReport")}</h2><p>{t("reportPrompt")}</p></div>
               <button className="icon-button" type="button" onClick={() => setShowReport(false)} aria-label={t("closeDialog")}><X size={20} /></button>
@@ -1447,7 +1536,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       {matchesFor && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMatchesFor(null); }}>
-          <section className="modal matches-modal" role="dialog" aria-modal="true" aria-labelledby="matches-title">
+          <section ref={matchesDialogRef} className="modal matches-modal" role="dialog" aria-modal="true" aria-hidden={Boolean(contactItem) || undefined} aria-labelledby="matches-title">
             
 <div className="modal-header">
   <div>
@@ -1458,7 +1547,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     <h2 id="matches-title">{t("possibleMatches")}</h2>
 
     <p>
-      For "{matchesFor.title}" · {matchesFor.item_type} report
+      {t(matchesFor.item_type === "lost" ? "matchesForLost" : "matchesForFound").replace("{title}", matchesFor.title)}
     </p>
   </div>
 
@@ -1526,7 +1615,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
       )}
       {contactItem && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setContactItem(null); }}>
-          <section className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="contact-title">
+          <section ref={contactDialogRef} className="modal report-modal" role="dialog" aria-modal="true" aria-labelledby="contact-title">
             <div className="modal-header">
               <div><div className="eyebrow">{t("contactEyebrow")}</div><h2 id="contact-title">{t("contactTitle")}</h2><p>{contactItem.title} · {contactItem.campus}</p></div>
               <button className="icon-button" type="button" onClick={() => setContactItem(null)} aria-label={t("closeDialog")}><X size={20}/></button>
@@ -1544,7 +1633,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
 
       {showInbox && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowInbox(false); }}>
-          <section className="modal matches-modal" role="dialog" aria-modal="true" aria-labelledby="inbox-title">
+          <section ref={inboxDialogRef} className="modal matches-modal" role="dialog" aria-modal="true" aria-labelledby="inbox-title">
             <div className="modal-header">
               <div><div className="eyebrow">{t("privateMessages")}</div><h2 id="inbox-title">{t("inboxTitle")}</h2><p>{t("inboxDescription")}</p></div>
               <div className="row" style={{ gap: "8px" }}>
