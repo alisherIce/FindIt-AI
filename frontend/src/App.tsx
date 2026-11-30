@@ -2,6 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import GoogleMapPicker from "./components/GoogleMapPicker";
 import DateRangePicker, { type DateRangeValue } from "./components/DateRangePicker";
 import {
+  isPlaceholderLikeTitle as isPlaceholderTitle,
+  MINIMUM_MATCH_SUGGESTION_SCORE,
+  normalizeSearchText as normalizeMatchSearchText,
+  scorePotentialMatch as scoreMatch,
+  strongestOppositeMatch as findStrongestOppositeMatch,
+  type ScoredMatch
+} from "./lib/matching";
+import {
   BackendSession,
   createBackendItem,
   deleteItemPhoto,
@@ -79,11 +87,8 @@ type Item = {
   created_at: string;
 };
 
+type Match = ScoredMatch<Item>;
 
-type Match = Item & {
-  matchScore: number;
-  matchReasons: string[];
-};
 type CurrentUser = { id: string; email: string };
 
 function fromBackendItem(row: import("./lib/supabase").BackendItem): Item {
@@ -214,7 +219,7 @@ function itemTimestamp(item: Item) {
 
 function matchingWords(value: string) {
   const ignored = new Set(["the", "and", "for", "with", "near", "from", "was", "were", "this", "that", "have", "has", "its", "item", "found", "lost"]);
-  return new Set(normalizeSearchText(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !ignored.has(word)));
+  return new Set(normalizeMatchSearchText(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !ignored.has(word)));
 }
 
 function distanceInKm(a: Item, b: Item) {
@@ -566,7 +571,7 @@ export default function App() {
 
   
 const activeItems = useMemo(
-  () => items.filter((item) => item.status === "active" && !isPlaceholderLikeTitle(item.title)),
+  () => items.filter((item) => item.status === "active" && !isPlaceholderTitle(item.title)),
   [items]
 );
 const categories = useMemo(
@@ -812,7 +817,7 @@ async function submitAuth(event: FormEvent<HTMLFormElement>) {
   
 async function submitReport(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
-  if (isPlaceholderLikeTitle(form.title)) {
+  if (isPlaceholderTitle(form.title)) {
     setError("Please enter a clear item name, rather than a test or placeholder word.");
     return;
   }
@@ -901,8 +906,8 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
     const oppositeType: ItemType = item.item_type === "lost" ? "found" : "lost";
     const ranked: Match[] = activeItems
       .filter((candidate) => candidate.id !== item.id && candidate.item_type === oppositeType)
-      .map((candidate) => scorePotentialMatch(item, candidate))
-      .filter((candidate) => candidate.matchScore >= 25)
+      .map((candidate) => scoreMatch(item, candidate))
+      .filter((candidate) => candidate.matchScore >= MINIMUM_MATCH_SUGGESTION_SCORE)
       .sort((a, b) => b.matchScore - a.matchScore)
       .slice(0, 5);
     setMatches(ranked);
@@ -1207,7 +1212,7 @@ async function submitReport(event: FormEvent<HTMLFormElement>) {
             <div className="item-grid">
               {filteredItems.map((item) => {
                 const CategoryIcon = iconForCategory(item.category);
-                const possibleMatch = strongestOppositeMatch(item, activeItems);
+                const possibleMatch = findStrongestOppositeMatch(item, activeItems);
                 const unclearTitle = isPlaceholderLikeTitle(item.title);
                 const displayTitle = unclearTitle ? "Needs a clearer item name" : item.title;
                 return (
