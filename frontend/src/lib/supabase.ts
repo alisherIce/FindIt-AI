@@ -1,3 +1,5 @@
+import { readLocalValue, removeLocalValue, writeLocalValue } from "./storage";
+
 const env = (import.meta as ImportMeta & {
   env: Record<string, string | undefined>;
 }).env;
@@ -39,12 +41,12 @@ export type BackendItem = ReportInsert & {
 
 function readStoredSession(): BackendSession | null {
   try {
-    const raw = localStorage.getItem(SUPABASE_SESSION_KEY);
+    const raw = readLocalValue(SUPABASE_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BackendSession;
     return parsed.access_token && parsed.refresh_token && parsed.user?.id ? parsed : null;
   } catch {
-    localStorage.removeItem(SUPABASE_SESSION_KEY);
+    removeLocalValue(SUPABASE_SESSION_KEY);
     return null;
   }
 }
@@ -66,7 +68,7 @@ function storeSession(payload: Record<string, unknown>): BackendSession {
     expires_at: expiresAt,
     user: { id: user.id, email: user.email, user_metadata: user.user_metadata }
   };
-  localStorage.setItem(SUPABASE_SESSION_KEY, JSON.stringify(session));
+  writeLocalValue(SUPABASE_SESSION_KEY, JSON.stringify(session));
   return session;
 }
 
@@ -144,7 +146,7 @@ async function renewSession(current: BackendSession): Promise<BackendSession | n
     } catch {
       const stillCurrent = readStoredSession();
       if (stillCurrent?.refresh_token === current.refresh_token) {
-        localStorage.removeItem(SUPABASE_SESSION_KEY);
+        removeLocalValue(SUPABASE_SESSION_KEY);
       }
       return null;
     }
@@ -172,7 +174,7 @@ export async function getBackendSession(): Promise<BackendSession | null> {
       window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
       return confirmed;
     } catch {
-      localStorage.removeItem(SUPABASE_SESSION_KEY);
+      removeLocalValue(SUPABASE_SESSION_KEY);
       throw new Error("Email confirmation could not be completed. Please sign in again.");
     }
   }
@@ -212,7 +214,7 @@ export async function signOutFromBackend(): Promise<void> {
       await request<void>("/auth/v1/logout", { method: "POST" }, session.access_token);
     }
   } finally {
-    localStorage.removeItem(SUPABASE_SESSION_KEY);
+    removeLocalValue(SUPABASE_SESSION_KEY);
   }
 }
 
