@@ -35,6 +35,8 @@ The current match suggestions are a deterministic heuristic, not a live AI, comp
 
 Scores are capped at 100. Suggestions below 25 points are hidden; at most five are shown, highest score first. Each suggestion lists the details that contributed to its score. A score is only a lead for people to compare. It does not verify ownership or prove that two reports describe the same item.
 
+When reports share no distinctive item detail, their score stays below the suggestion threshold. Category, location and timing alone cannot surface a possible match.
+
 ## Project walkthrough
 
 1. Open the live website and use report tabs, country and date filters, accent-insensitive search and the sort control to narrow the community board.
@@ -45,7 +47,7 @@ Scores are capped at 100. Suggestions below 25 points are hidden; at most five a
 
 Guest saves remain local to the browser. Signed-in saves use the `saved_reports` table and sync across browsers after the migration has been applied; until then, they continue to work locally.
 
-The main interface and matching flow are in `frontend/src/App.tsx`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
+The main interface is in `frontend/src/App.tsx`. Match scoring and normalization live in `frontend/src/lib/matching.ts`. Supabase REST and session handling are in `frontend/src/lib/supabase.ts`. Database tables, access policies and photo-storage policies are in `supabase/migrations/`.
 
 ## Cloud backend
 
@@ -55,7 +57,7 @@ The Supabase project has been provisioned. The base database and contact-request
 - Database tables: `items`, `item_contact_requests`, and (after applying the new migration) `saved_reports`
 - Row-level security: enabled on all tables; saved reports are private to their owner
 - Storage bucket: `item-photos`
-- Frontend production configuration: `frontend/.env.production`
+- Frontend production configuration: local `.env.production` file or GitHub Actions secrets
 
 The browser bundle uses only the Supabase **publishable** key. It is designed to be public; access to records and uploads is enforced by database and storage RLS policies. Never add a Supabase secret/service-role key to the frontend.
 
@@ -89,26 +91,52 @@ npm run build
 
 The production files are generated in `frontend/dist`.
 
+## Checks
+
+Run the matching behavior checks and production build from `frontend`:
+
+```bash
+npm test
+npm run build
+```
+
+The focused matching tests use Node's built-in test runner, so they do not add a separate test framework dependency.
+
 ## Deployment
 
-GitHub Actions builds the frontend and publishes `frontend/dist` to GitHub Pages on pushes to `main`. The production Supabase URL and publishable key are loaded from `frontend/.env.production` during the build.
+GitHub Actions tests and builds the frontend, then publishes `frontend/dist` to GitHub Pages on pushes to `main`. Add repository Actions secrets named `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` so the deployed site keeps its shared Supabase features. Production builds stop if either setting is missing. For local builds, copy `.env.example` to `.env.local` and add the same values; never use a Supabase service-role key in the frontend.
 
 ## Project structure
 
 ```text
 FindIt-AI/
 ├── .github/workflows/deploy.yml
-├── supabase/migrations/202611130001_init.sql
+├── supabase/migrations/
+│   ├── 202611130001_init.sql
+│   ├── 202611130002_performance_rls.sql
+│   ├── 202611190001_add_item_coordinates.sql
+│   ├── 202611280001_add_occurred_at.sql
+│   └── 202611280002_saved_reports.sql
 ├── frontend/
 │   ├── .env.example
 │   ├── index.html
 │   ├── package.json
 │   ├── package-lock.json
+│   ├── tsconfig.json
+│   ├── tsconfig.node.json
+│   ├── vite.config.ts
 │   └── src/
 │       ├── App.tsx
-│       ├── lib/supabase.ts
+│       ├── components/
+│       │   ├── DateRangePicker.tsx
+│       │   └── GoogleMapPicker.tsx
+│       ├── lib/
+│       │   ├── matching.test.mjs
+│       │   ├── matching.ts
+│       │   └── supabase.ts
 │       ├── main.tsx
-│       └── styles.css
+│       ├── styles.css
+│       └── vite-env.d.ts
 ├── .gitignore
 └── README.md
 ```
