@@ -1312,3 +1312,51 @@ input:focus-visible, textarea:focus-visible { outline: 3px solid #1769aa55; outl
   .language-switcher select { width: 68px; max-width: 68px; }
   .inbox-nav-button, .report-nav-button { width: 34px; }
 }
+
+/* Make language selection explicit in the header, including on narrow screens. */
+.language-switcher-label {
+  color: #e2edf3;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.language-switcher select { cursor: pointer; }
+.language-switcher:hover { border-color: #c7eee1; background: #ffffff1c; }
+@media (max-width: 760px) {
+  .language-switcher-label { display: none; }
+}
+@media (max-width: 420px) {
+  .topbar { height: auto; min-height: 64px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+  .language-switcher { min-height: 38px; padding: 0 7px; }
+  .language-switcher > svg { display: block; }
+  .language-switcher select { width: 92px; max-width: 92px; font-size: 11px; }
+}
+@media (max-width: 360px) {
+  .language-switcher > svg { display: none; }
+  .language-switcher select { width: 88px; max-width: 88px; }
+}
+
+/* Add gentle movement to the match illustration without affecting real report data. */
+.hero-item-lost { animation: drift-lost-card 6.5s ease-in-out infinite; }
+.hero-item-found { animation: drift-found-card 7.2s ease-in-out infinite; }
+.hero-match-connector { animation: match-signal-glow 4.2s ease-in-out infinite; }
+@keyframes drift-lost-card {
+  0%, 100% { transform: translateY(0) rotate(-5deg); }
+  50% { transform: translateY(-8px) rotate(-3deg); }
+}
+@keyframes drift-found-card {
+  0%, 100% { transform: translateY(0) rotate(4deg); }
+  50% { transform: translateY(7px) rotate(2deg); }
+}
+@keyframes match-signal-glow {
+  0%, 100% { box-shadow: 0 0 0 10px #96e1c522, 0 20px 45px #081e2c70; }
+  50% { box-shadow: 0 0 0 16px #96e1c511, 0 20px 50px #081e2c78; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
